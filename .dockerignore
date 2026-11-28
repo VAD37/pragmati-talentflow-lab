@@ -1,0 +1,5 @@
+.git
+.lab
+.env
+**/__pycache__
+**/*.pyc

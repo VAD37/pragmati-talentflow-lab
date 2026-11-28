@@ -1,0 +1,6 @@
+Nguyen Hoang Nam
+Backend Engineer, Ho Chi Minh City
+Summary: 5 years Go, PostgreSQL 15 and Redis queues at a FinTech startup in HCMC.
+Experience
+2021 - 2026 Backend Engineer, LendFast. Built payment ledgers in Go with PostgreSQL 15 and Redis queues.
+Skills: Go, PostgreSQL, Redis, Docker, gRPC.

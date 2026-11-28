@@ -1,0 +1,5 @@
+Tran Bao Ngoc
+Frontend Engineer
+4 years React TypeScript SPA, basic Docker. Shipped fullstack features with Node and Express.
+2022 - 2026 Frontend Engineer, ShopNow. React, TypeScript, Storybook.
+Learning systems languages on weekends.

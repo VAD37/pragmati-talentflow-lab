@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TalentFlow Recruiter</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1416);--ink:light-dark(#14161a,#e6eced);--mute:light-dark(#4a5157,#a3afb0);--teal:light-dark(#0b5d63,#5cc3c3);--line:light-dark(#dfe4e4,#24312f);--surf:light-dark(#f3f6f6,#131d1f)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+header{background:#0b5d63;color:#fff;padding:18px max(4vw,16px)}h1{margin:0;font-size:28px}header p{margin:4px 0 0;color:#cfe6e6}
+main{max-width:1100px;margin:0 auto;padding:20px max(4vw,16px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:20px}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+label{display:block;font-weight:600;margin:12px 0 4px}select,input,textarea{width:100%;font:16px system-ui;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{min-height:110px}button{margin-top:14px;background:var(--teal);color:light-dark(#fff,#0d1416);border:0;border-radius:8px;padding:11px 18px;font:600 16px system-ui;cursor:pointer}
+.panel{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--surf)}table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.small{color:var(--mute);font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0}
+</style>
+</head>
+<body>
+<header><h1>TalentFlow Recruiter</h1><p>Pragmati AI-ATS · screening workbench</p></header>
+<main>
+<form class="panel" id="f">
+  <label for="tenant">Tenant</label>
+  <select id="tenant"><option value="ten_carbon_bank">Carbon Bank (integrated)</option><option value="ten_silico_vn">Silico (standalone)</option></select>
+  <label for="role">Your role</label>
+  <select id="role"><option>recruiter</option><option>branch_hiring_manager</option><option>hr_exec_admin</option></select>
+  <label for="pod">Client pod (Silico)</label>
+  <select id="pod"><option value="">none</option><option>pod_eu_insurtech</option><option>pod_us_saas</option><option>pod_us_stripe_clone</option></select>
+  <label for="jd">Job description</label>
+  <textarea id="jd">Go + PostgreSQL Backend Engineer, 4+ yrs</textarea>
+  <label for="cv">Candidate resume</label>
+  <select id="cv"></select>
+  <button type="submit">Screen candidate</button>
+  <p class="small" id="status"></p>
+</form>
+<section class="panel"><h2 style="margin-top:0">Result</h2><div id="out" class="small">Run a screening to see the score.</div></section>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);let samples=[];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+fetch('/api/v1/samples').then(r=>r.json()).then(s=>{samples=s;$('cv').innerHTML=s.map((x,i)=>`<option value="${i}">${esc(x.name)}</option>`).join('')}).catch(()=>{$('status').textContent='Could not load sample resumes.'});
+$('f').addEventListener('submit',async e=>{e.preventDefault();$('status').textContent='Screening...';
+const t=$('tenant').value,s=samples[$('cv').value];
+const body={tenant_id:t,tenant_mode:t==='ten_silico_vn'?'standalone':'hcm_coupled',caller_role:$('role').value,caller_client_pod_id:$('pod').value||null,requisition_code:'REQ-UI-'+Date.now(),hcm_position_id:t==='ten_carbon_bank'?'POS-CB-0420':null,hcm_org_unit_id:t==='ten_carbon_bank'?'ORG-CB-D1':null,jd_text:$('jd').value,candidates:[{candidate_ext_id:'CAND-UI-1',full_name:s.name,raw_resume_text:s.text}]};
+try{const r=await fetch('/api/v1/ats/requisitions/ingest-evaluate',{method:'POST',headers:{'Content-Type':'application/json','X-Tenant-Id':t},body:JSON.stringify(body)});const j=await r.json();
+if(!r.ok){$('status').textContent='Error '+r.status;$('out').innerHTML=`<pre>${esc(JSON.stringify(j,null,2))}</pre>`;return}
+$('status').textContent=`Served by ${esc(r.headers.get('X-Served-By')||'app')} · ${esc(j.version)} · ${j.latency_ms} ms`;
+$('out').innerHTML=`<table><tbody>${j.results.map(x=>`<tr><th>Score</th><td>${esc(x.match_score)}</td></tr><tr><th>Decision</th><td>${esc(x.decision)}</td></tr><tr><th>Mode</th><td>${esc(x.scoring_mode)}</td></tr><tr><th>Years</th><td>${esc(x.extracted_years_exp)}</td></tr><tr><th>Rationale</th><td>${esc(x.rationale)}</td></tr><tr><th>Evidence</th><td>${esc((x.evidence||[]).join(' | '))}</td></tr><tr><th>Cost</th><td>$${esc(x.cost_usd?.toFixed?x.cost_usd.toFixed(4):x.cost_usd)}</td></tr>`).join('')}</tbody></table>`}
+catch(err){$('status').textContent='Request failed: '+err}});
+}
+</script>
+</body>
+</html>

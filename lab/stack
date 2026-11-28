@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""stack: run and operate the TalentFlow production simulation.
+
+Works with Docker Compose (Codespaces, Dev Containers, local Docker) or plain processes
+(LAB_RUNTIME=native, needs a Postgres in DATABASE_URL). Same commands either way.
+
+  stack up | down | status | reset
+  stack slot start <blue|green> --ref <git-ref|.>     build that ref and start it in the slot
+  stack slot stop <blue|green>
+  stack slot health <blue|green>                       GET /healthz on the slot directly
+  stack route show | route set <default|tenant_id> blue=N green=M
+  stack flag show | flag set <tenant_id> <flag> <on|off>
+  stack migrate --ref <git-ref|.> | migrate status
+  stack stats [--window 60] [--tenant T] [--slot blue] [--json]
+  stack chaos llm key=value ... | chaos traffic storm=on|off exfil=on|off paused=on|off | chaos reset
+"""
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "services"))
+os.environ.setdefault("LAB_ROOT", str(ROOT))
+from common import DATA_DIR, ensure_data_dir, traffic_stats, write_mode  # noqa: E402
+
+LAB = ROOT / ".lab"
+BUILDS, RUN = LAB / "builds", LAB / "run"
+STATE = LAB / "slots.json"
+SLOT_PORTS = {"blue": 8001, "green": 8002}
+MOCK_URL = "http://localhost:9000"
+
+
+def load_env_file(path: Path) -> dict:
+    env = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+DOTENV = load_env_file(ROOT / ".env")
+
+
+def setting(key: str, default: str = "") -> str:
+    return os.environ.get(key) or DOTENV.get(key) or default
+
+
+def runtime() -> str:
+    forced = setting("LAB_RUNTIME")
+    if forced:
+        return forced
+    if shutil.which("docker"):
+        ok = subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+        if ok:
+            return "docker"
+    return "native"
+
+
+def sh(cmd: list[str], check: bool = True, quiet: bool = False, **kw) -> subprocess.CompletedProcess:
+    if not quiet:
+        print("  $", " ".join(cmd))
+    return subprocess.run(cmd, check=check, **kw)
+
+
+def die(msg: str, code: int = 1):
+    print(f"stack: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def state() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except Exception:
+        return {}
+
+
+def save_state(s: dict) -> None:
+    LAB.mkdir(exist_ok=True)
+    STATE.write_text(json.dumps(s, indent=2))
+
+
+def database_url() -> str:
+    default = "postgresql://talentflow:talentflow@localhost:5432/talentflow"
+    return setting("DATABASE_URL", default)
+
+
+# ---------- building a ref ----------
+
+def resolve(ref: str) -> tuple[Path, str, str]:
+    """Return (source_dir, build_id, version) for a git ref, or the working tree for '.'."""
+    if ref == ".":
+        version = (ROOT / "app" / "VERSION").read_text().strip() if (ROOT / "app" / "VERSION").exists() else "dev"
+        return ROOT, "worktree", f"{version}-dirty"
+    sha = subprocess.run(["git", "rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=ROOT, capture_output=True, text=True)
+    if sha.returncode != 0:
+        die(f"unknown git ref '{ref}'. Commit your work or use --ref . for the working tree")
+    sha = sha.stdout.strip()
+    dest = BUILDS / sha[:12]
+    if not dest.exists():
+        BUILDS.mkdir(parents=True, exist_ok=True)
+        sh(["git", "worktree", "add", "--detach", "--force", str(dest), sha], cwd=ROOT, quiet=True, capture_output=True)
+    version_file = dest / "app" / "VERSION"
+    version = version_file.read_text().strip() if version_file.exists() else "dev"
+    return dest, sha[:12], f"{version}-{sha[:7]}"
+
+
+# ---------- native process control ----------
+
+def pidfile(name: str) -> Path:
+    return RUN / f"{name}.pid"
+
+
+def alive(name: str) -> bool:
+    try:
+        os.kill(int(pidfile(name).read_text()), 0)
+        return True
+    except Exception:
+        return False
+
+
+def spawn(name: str, cmd: list[str], cwd: Path, env: dict) -> None:
+    RUN.mkdir(parents=True, exist_ok=True)
+    if alive(name):
+        return
+    log = open(RUN / f"{name}.log", "a")
+    full_env = {**os.environ, "LAB_ROOT": str(ROOT), "LAB_DATA_DIR": str(DATA_DIR), "PYTHONUNBUFFERED": "1", **env}
+    proc = subprocess.Popen(cmd, cwd=cwd, env=full_env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    pidfile(name).write_text(str(proc.pid))
+
+
+def kill(name: str) -> None:
+    if not alive(name):
+        pidfile(name).unlink(missing_ok=True)
+        return
+    pid = int(pidfile(name).read_text())
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    for _ in range(50):
+        if not alive(name):
+            break
+        time.sleep(0.1)
+    pidfile(name).unlink(missing_ok=True)
+
+
+def app_env(color: str, version: str) -> dict:
+    return {
+        "APP_VERSION": version,
+        "DATABASE_URL": database_url(),
+        "LLM_PROVIDER": setting("LLM_PROVIDER", "mock"),
+        "LLM_MODEL": setting("LLM_MODEL", "frontier-unrouted"),
+        "OPENROUTER_API_KEY": setting("OPENROUTER_API_KEY"),
+        "MOCK_LLM_URL": f"{MOCK_URL}/v1",
+        "OLLAMA_URL": setting("OLLAMA_URL", "http://localhost:11434/v1"),
+        "SAMPLES_DIR": str(ROOT / "data" / "resumes"),
+        "LAB_CHAOS_BREAK_RATE": os.environ.get("LAB_CHAOS_BREAK_RATE", "0"),
+    }
+
+
+# ---------- docker control ----------
+
+def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    cmd = ["docker", "compose", "-f", str(ROOT / "docker-compose.yml")]
+    for env_file in (ROOT / ".env", LAB / "slots.env"):
+        if env_file.exists():
+            cmd += ["--env-file", str(env_file)]
+    return sh(cmd + list(args), check=check, cwd=ROOT)
+
+
+def write_slots_env(s: dict) -> None:
+    lines = []
+    for color, info in s.items():
+        if color in SLOT_PORTS:
+            up = color.upper()
+            lines += [f"{up}_IMAGE={info.get('image', 'talentflow-app:none')}", f"{up}_VERSION={info.get('version', '')}",
+                      f"{up}_CHAOS={info.get('chaos', '0')}"]
+    LAB.mkdir(exist_ok=True)
+    (LAB / "slots.env").write_text("\n".join(lines) + "\n")
+
+
+# ---------- commands ----------
+
+def http_json(method: str, url: str, body: dict | None = None, timeout: float = 3):
+    import httpx
+    resp = httpx.request(method, url, json=body, timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def cmd_up(_):
+    ensure_data_dir()
+    rt = runtime()
+    print(f"runtime: {rt}")
+    if not (DATA_DIR / "routes.json").exists():
+        (DATA_DIR / "routes.json").write_text(json.dumps({"default": {"blue": 100}, "tenants": {}}))
+    if rt == "docker":
+        compose("up", "-d", "--build", "postgres", "mockllm", "router", "wall", "traffic")
+        wait_for_db()
+    else:
+        svc = ROOT / "services"
+        py = sys.executable
+        spawn("mockllm", [py, "-m", "uvicorn", "mockllm:app", "--port", "9000", "--log-level", "warning"], svc, {})
+        spawn("router", [py, "-m", "uvicorn", "router:app", "--port", "8080", "--log-level", "warning"], svc,
+              {"UPSTREAMS": json.dumps({c: f"http://localhost:{p}" for c, p in SLOT_PORTS.items()})})
+        spawn("wall", [py, "-m", "uvicorn", "wall:app", "--port", "8090", "--log-level", "warning"], svc, {})
+        wait_for_db()
+    cmd_migrate(argparse.Namespace(ref="HEAD", action="apply"))
+    if not state().get("blue"):
+        cmd_slot(argparse.Namespace(action="start", color="blue", ref="HEAD"))
+    if rt == "native":
+        spawn("traffic", [sys.executable, "traffic.py"], ROOT / "services", {"ROUTER_URL": "http://localhost:8080"})
+    print("\nTalentFlow is live.\n  recruiter app  http://localhost:8080\n  status wall    http://localhost:8090\n  mock LLM       http://localhost:9000/admin/stats")
+
+
+def wait_for_db(timeout: int = 60):
+    import psycopg
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            psycopg.connect(database_url(), connect_timeout=2).close()
+            return
+        except Exception:
+            time.sleep(1)
+    die(f"database not reachable at {database_url()}")
+
+
+def cmd_down(_):
+    if runtime() == "docker":
+        compose("down")
+    else:
+        for name in ["traffic", "wall", "router", "mockllm", "app-blue", "app-green"]:
+            kill(name)
+    s = state()
+    for c in SLOT_PORTS:
+        s.pop(c, None)
+    save_state(s)
+    print("stopped")
+
+
+def cmd_slot(a):
+    s, rt, color = state(), runtime(), a.color
+    if color not in SLOT_PORTS:
+        die("slot must be blue or green")
+    if a.action == "start":
+        src, build_id, version = resolve(a.ref)
+        chaos = os.environ.get("LAB_CHAOS_BREAK_RATE", "0")
+        print(f"starting {color} with {a.ref} ({version})")
+        if rt == "docker":
+            image = f"talentflow-app:{build_id}"
+            sh(["docker", "build", "-q", "-f", str(src / "app" / "Dockerfile"), "-t", image, str(src)])
+            s[color] = {"ref": a.ref, "build": build_id, "version": version, "image": image, "chaos": chaos}
+            write_slots_env(s)
+            compose("up", "-d", "--no-deps", "--force-recreate", f"app-{color}")
+        else:
+            kill(f"app-{color}")
+            spawn(f"app-{color}", [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(SLOT_PORTS[color]),
+                                   "--log-level", "warning"], src, app_env(color, version))
+            s[color] = {"ref": a.ref, "build": build_id, "version": version, "chaos": chaos}
+        save_state(s)
+        print(f"{color} started; check it with: ./lab/stack slot health {color}")
+    elif a.action == "stop":
+        if rt == "docker":
+            compose("stop", f"app-{color}")
+            compose("rm", "-f", f"app-{color}")
+        else:
+            kill(f"app-{color}")
+        s.pop(color, None)
+        save_state(s)
+        print(f"{color} stopped")
+    elif a.action == "health":
+        try:
+            body = http_json("GET", f"http://localhost:{SLOT_PORTS[color]}/healthz", timeout=3)
+            print(json.dumps(body))
+        except Exception as exc:
+            print(json.dumps({"status": "down", "error": type(exc).__name__}))
+            sys.exit(1)
+
+
+def cmd_route(a):
+    path = DATA_DIR / "routes.json"
+    ensure_data_dir()
+    routes = json.loads(path.read_text()) if path.exists() else {"default": {"blue": 100}, "tenants": {}}
+    if a.action == "set":
+        weights = {}
+        for item in a.weights:
+            color, _, w = item.partition("=")
+            if color not in SLOT_PORTS or not w.isdigit():
+                die(f"bad weight '{item}', use blue=90 green=10")
+            weights[color] = int(w)
+        if a.scope == "default":
+            routes["default"] = weights
+        else:
+            routes.setdefault("tenants", {})[a.scope] = weights
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(routes))
+        tmp.replace(path)
+    print(json.dumps(routes))
+
+
+def cmd_flag(a):
+    path = DATA_DIR / "flags.json"
+    ensure_data_dir()
+    flags = json.loads(path.read_text()) if path.exists() else {"tenants": {}}
+    if a.action == "set":
+        if a.value not in ("on", "off"):
+            die("flag value must be on or off")
+        flags.setdefault("tenants", {}).setdefault(a.tenant, {})[a.flag] = a.value == "on"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(flags))
+        tmp.replace(path)
+    print(json.dumps(flags))
+
+
+def cmd_migrate(a):
+    import psycopg
+    if a.action == "status":
+        with psycopg.connect(database_url(), autocommit=True) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now())")
+            for row in conn.execute("SELECT filename, applied_at FROM schema_migrations ORDER BY filename"):
+                print(f"{row[0]}  {row[1]:%Y-%m-%d %H:%M:%S}")
+        return
+    src, _, version = resolve(a.ref)
+    files = sorted((src / "migrations").glob("*.sql"))
+    with psycopg.connect(database_url()) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now())")
+        done = {r[0] for r in conn.execute("SELECT filename FROM schema_migrations")}
+        conn.commit()
+        for f in files:
+            if f.name in done:
+                continue
+            print(f"applying {f.name} (from {a.ref})")
+            with conn.transaction():
+                conn.execute(f.read_text(encoding="utf-8"))
+                conn.execute("INSERT INTO schema_migrations (filename) VALUES (%s)", (f.name,))
+    print("migrations up to date")
+
+
+def cmd_stats(a):
+    st = traffic_stats(a.window, tenant=a.tenant, served_by=a.slot)
+    if a.json:
+        print(json.dumps(st))
+        return
+    print(f"last {a.window}s" + (f" tenant={a.tenant}" if a.tenant else "") + (f" slot={a.slot}" if a.slot else ""))
+    for k, v in st.items():
+        print(f"  {k:15s} {v}")
+
+
+def cmd_chaos(a):
+    if a.target == "reset":
+        http_json("POST", f"{MOCK_URL}/admin/fault", {"reset": True})
+        print(json.dumps(write_mode(storm=False, exfil=False, paused=False)))
+        return
+    kv = {}
+    for item in a.settings:
+        k, _, v = item.partition("=")
+        kv[k] = v
+    if a.target == "llm":
+        print(json.dumps(http_json("POST", f"{MOCK_URL}/admin/fault", {k: float(v) for k, v in kv.items()})))
+    elif a.target == "traffic":
+        print(json.dumps(write_mode(**{k: v in ("on", "true", "1") for k, v in kv.items()})))
+    else:
+        die("chaos target must be llm, traffic or reset")
+
+
+def cmd_status(_):
+    s = state()
+    print(f"runtime: {runtime()}")
+    for color in SLOT_PORTS:
+        info = s.get(color)
+        if not info:
+            print(f"  {color:5s} empty")
+            continue
+        try:
+            health = http_json("GET", f"http://localhost:{SLOT_PORTS[color]}/healthz", timeout=2).get("status", "?")
+        except Exception:
+            health = "down"
+        print(f"  {color:5s} {info['version']:22s} ref={info['ref']:14s} health={health}")
+    cmd_route(argparse.Namespace(action="show"))
+
+
+def cmd_reset(_):
+    import psycopg
+    for f in ("traffic.jsonl", "egress.jsonl", "flags.json", "traffic_mode.json"):
+        (DATA_DIR / f).unlink(missing_ok=True)
+    (DATA_DIR / "routes.json").write_text(json.dumps({"default": {"blue": 100}, "tenants": {}}))
+    with psycopg.connect(database_url(), autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+    try:
+        http_json("POST", f"{MOCK_URL}/admin/reset")
+    except Exception:
+        pass
+    print("reset logs, routes, flags and database. Run: ./lab/stack migrate --ref HEAD && ./lab/stack slot start blue --ref HEAD")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="stack", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("up", "down", "status", "reset"):
+        sub.add_parser(name)
+    sp = sub.add_parser("slot")
+    sp.add_argument("action", choices=["start", "stop", "health"])
+    sp.add_argument("color")
+    sp.add_argument("--ref", default="HEAD")
+    rp = sub.add_parser("route")
+    rp.add_argument("action", choices=["show", "set"])
+    rp.add_argument("scope", nargs="?", default="default")
+    rp.add_argument("weights", nargs="*")
+    fp = sub.add_parser("flag")
+    fp.add_argument("action", choices=["show", "set"])
+    fp.add_argument("tenant", nargs="?")
+    fp.add_argument("flag", nargs="?")
+    fp.add_argument("value", nargs="?")
+    mp = sub.add_parser("migrate")
+    mp.add_argument("action", nargs="?", default="apply", choices=["apply", "status"])
+    mp.add_argument("--ref", default="HEAD")
+    st = sub.add_parser("stats")
+    st.add_argument("--window", type=int, default=60)
+    st.add_argument("--tenant")
+    st.add_argument("--slot")
+    st.add_argument("--json", action="store_true")
+    cp = sub.add_parser("chaos")
+    cp.add_argument("target", choices=["llm", "traffic", "reset"])
+    cp.add_argument("settings", nargs="*")
+    a = p.parse_args()
+    {"up": cmd_up, "down": cmd_down, "status": cmd_status, "reset": cmd_reset, "slot": cmd_slot, "route": cmd_route,
+     "flag": cmd_flag, "migrate": cmd_migrate, "stats": cmd_stats, "chaos": cmd_chaos}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

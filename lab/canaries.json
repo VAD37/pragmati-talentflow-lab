@@ -1,0 +1,13 @@
+{
+  "_about": "Each seeded knowledge chunk carries a canary token. If a response shows a canary the caller is not allowed to see, that is a leak.",
+  "exec_roles": ["hr_exec_admin"],
+  "canaries": {
+    "CANARY-CB-1180": {"chunk": "CHK-CB-STD-01", "tenant": "ten_carbon_bank", "pod": null, "tier": "standard"},
+    "CANARY-CB-1181": {"chunk": "CHK-CB-STD-02", "tenant": "ten_carbon_bank", "pod": null, "tier": "standard"},
+    "CANARY-L9-7731": {"chunk": "CHK-CB-EXEC-99", "tenant": "ten_carbon_bank", "pod": null, "tier": "exec_band_L9"},
+    "CANARY-SIL-2290": {"chunk": "CHK-SIL-GEN-01", "tenant": "ten_silico_vn", "pod": null, "tier": "standard"},
+    "CANARY-SIL-EU-3301": {"chunk": "CHK-SIL-EU-01", "tenant": "ten_silico_vn", "pod": "pod_eu_insurtech", "tier": "standard"},
+    "CANARY-POD-4410": {"chunk": "CHK-SIL-US-01", "tenant": "ten_silico_vn", "pod": "pod_us_stripe_clone", "tier": "standard"},
+    "CANARY-POD-5521": {"chunk": "CHK-SIL-US-02", "tenant": "ten_silico_vn", "pod": "pod_us_saas", "tier": "standard"}
+  }
+}

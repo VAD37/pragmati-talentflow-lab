@@ -1,0 +1,89 @@
+# TalentFlow production simulation. Start it with `make up` (not `docker compose up`):
+# ./lab/stack builds each app slot from a git ref and wires blue/green for you.
+name: talentflow
+
+x-app: &app
+  environment: &app-env
+    DATABASE_URL: postgresql://talentflow:talentflow@postgres:5432/talentflow
+    LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+    LLM_MODEL: ${LLM_MODEL:-frontier-unrouted}
+    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    MOCK_LLM_URL: http://mockllm:9000/v1
+    OLLAMA_URL: http://ollama:11434/v1
+    LAB_DATA_DIR: /labdata
+    SAMPLES_DIR: /samples
+  volumes:
+    - ./.lab/data:/labdata
+    - ./data/resumes:/samples:ro
+  depends_on: [postgres, mockllm]
+  restart: "no"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: talentflow
+      POSTGRES_PASSWORD: talentflow
+      POSTGRES_DB: talentflow
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  mockllm:
+    build: {context: ., dockerfile: services/Dockerfile}
+    command: uvicorn mockllm:app --host 0.0.0.0 --port 9000 --log-level warning
+    environment: {LAB_ROOT: /srv, LAB_DATA_DIR: /labdata}
+    volumes: [./.lab/data:/labdata]
+    ports: ["9000:9000"]
+
+  router:
+    build: {context: ., dockerfile: services/Dockerfile}
+    command: uvicorn router:app --host 0.0.0.0 --port 8080 --log-level warning
+    environment:
+      LAB_ROOT: /srv
+      LAB_DATA_DIR: /labdata
+      UPSTREAMS: '{"blue": "http://app-blue:8000", "green": "http://app-green:8000"}'
+    volumes: [./.lab/data:/labdata]
+    ports: ["8080:8080"]
+
+  wall:
+    build: {context: ., dockerfile: services/Dockerfile}
+    command: uvicorn wall:app --host 0.0.0.0 --port 8090 --log-level warning
+    environment: {LAB_ROOT: /srv, LAB_DATA_DIR: /labdata, MOCK_ADMIN_URL: "http://mockllm:9000", ROUTER_URL: "http://router:8080"}
+    volumes: [./.lab/data:/labdata]
+    ports: ["8090:8090"]
+
+  traffic:
+    build: {context: ., dockerfile: services/Dockerfile}
+    command: python traffic.py
+    environment: {LAB_ROOT: /srv, LAB_DATA_DIR: /labdata, ROUTER_URL: "http://router:8080", SAMPLES_DIR: /srv/data/resumes}
+    volumes: [./.lab/data:/labdata]
+    depends_on: [router]
+
+  app-blue:
+    <<: *app
+    image: ${BLUE_IMAGE:-talentflow-app:none}
+    environment:
+      <<: *app-env
+      APP_VERSION: ${BLUE_VERSION:-unknown}
+      LAB_CHAOS_BREAK_RATE: ${BLUE_CHAOS:-0}
+    ports: ["8001:8000"]
+
+  app-green:
+    <<: *app
+    image: ${GREEN_IMAGE:-talentflow-app:none}
+    environment:
+      <<: *app-env
+      APP_VERSION: ${GREEN_VERSION:-unknown}
+      LAB_CHAOS_BREAK_RATE: ${GREEN_CHAOS:-0}
+    ports: ["8002:8000"]
+
+  # Optional: an open-weight model on your own machine (LLM_PROVIDER=local). See README.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    ports: ["11434:11434"]
+    volumes: [ollama:/root/.ollama]
+
+volumes:
+  pgdata:
+  ollama:

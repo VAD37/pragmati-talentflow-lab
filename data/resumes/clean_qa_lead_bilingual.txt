@@ -1,0 +1,5 @@
+Đỗ Quang Huy
+Kỹ sư Kiểm thử Tự động Trưởng nhóm (QA Automation Lead)
+7 năm kinh nghiệm Playwright, Pytest, GitLab CI cho khách hàng Châu Âu.
+2019 - 2026 QA Automation Lead, Silico partner pods. Python test frameworks, Playwright suites, GitLab CI pipelines.
+Ngôn ngữ: Tiếng Việt, English (IELTS 7.5).
