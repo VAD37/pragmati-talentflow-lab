@@ -4,22 +4,45 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TalentFlow Recruiter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;900&family=Barlow:wght@400;500;600;700&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1416);--ink:light-dark(#14161a,#e6eced);--mute:light-dark(#4a5157,#a3afb0);--teal:light-dark(#0b5d63,#5cc3c3);--line:light-dark(#dfe4e4,#24312f);--surf:light-dark(#f3f6f6,#131d1f)}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-header{background:#0b5d63;color:#fff;padding:18px max(4vw,16px)}h1{margin:0;font-size:28px}header p{margin:4px 0 0;color:#cfe6e6}
-main{max-width:1100px;margin:0 auto;padding:20px max(4vw,16px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:20px}
-@media(max-width:760px){main{grid-template-columns:1fr}}
-label{display:block;font-weight:600;margin:12px 0 4px}select,input,textarea{width:100%;font:16px system-ui;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-textarea{min-height:110px}button{margin-top:14px;background:var(--teal);color:light-dark(#fff,#0d1416);border:0;border-radius:8px;padding:11px 18px;font:600 16px system-ui;cursor:pointer}
-.panel{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--surf)}table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
-.small{color:var(--mute);font-size:14px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0}
+/* sixonefour labs design system tokens (light only, like the brand) */
+:root{color-scheme:light;--background:#ffffff;--surface:#f2f2f2;--border:#e8e8e8;--ink:#0a0a0a;--ink-secondary:#444444;--accent:#e8000d;--on-accent:#ffffff;
+--display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;--sans:Barlow,Arial,sans-serif}
+*{box-sizing:border-box;border-radius:0}
+body{margin:0;background:var(--background);color:var(--ink-secondary);font:400 15px/25.5px var(--sans)}
+header{background:var(--accent);color:var(--on-accent);padding:16px max(4vw,16px);display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 24px}
+h1,h2{font-family:var(--display);font-weight:900;letter-spacing:-0.01em;text-transform:uppercase;color:var(--ink);margin:0}
+header h1{color:var(--on-accent);font-size:28px;line-height:1.05}
+header p{margin:0;font:500 12px/20.4px var(--sans);letter-spacing:.22em;text-transform:uppercase}
+main{max-width:1180px;margin:0 auto;padding:48px max(4vw,16px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:24px;align-items:start}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);padding-top:24px}}
+.panel{border:1px solid var(--border);padding:24px;background:var(--background)}
+.eyebrow{font:500 12px/20.4px var(--sans);letter-spacing:.22em;text-transform:uppercase;color:var(--ink-secondary);margin:0 0 8px}
+h2{font-size:28px;line-height:1.05;margin-bottom:16px}
+label{display:block;font:600 15px/19.5px var(--sans);color:var(--ink);margin:16px 0 8px}
+select,input,textarea{width:100%;font:400 15px/25.5px var(--sans);padding:8px;border:1px solid var(--ink-secondary);background:var(--background);color:var(--ink)}
+textarea{min-height:110px;resize:vertical}
+select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{margin-top:24px;background:var(--accent);color:var(--on-accent);border:0;padding:12px 24px;font:500 13px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+button:hover{background:var(--ink)}
+.small{color:var(--ink-secondary);font:400 13px/16.9px var(--sans);margin:8px 0 0}
+code{font-size:13px;overflow-wrap:anywhere;background:var(--surface);padding:0 4px;color:var(--ink)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:12px 8px 12px 0;border-bottom:1px solid var(--border);vertical-align:top}
+th{width:28%;font:500 12px/20.4px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-secondary)}
+td{color:var(--ink);font:400 15px/25.5px var(--sans)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0;color:var(--ink)}
 </style>
 </head>
 <body>
 <header><h1>TalentFlow Recruiter</h1><p>Pragmati AI-ATS · screening workbench</p></header>
 <main>
 <form class="panel" id="f">
+  <p class="eyebrow">Screen a candidate</p>
+  <h2>Requisition</h2>
   <label for="tenant">Tenant</label>
   <select id="tenant"><option value="ten_carbon_bank">Carbon Bank (integrated)</option><option value="ten_silico_vn">Silico (standalone)</option></select>
   <label for="role">Your role</label>
@@ -30,19 +53,23 @@ textarea{min-height:110px}button{margin-top:14px;background:var(--teal);color:li
   <textarea id="jd">Go + PostgreSQL Backend Engineer, 4+ yrs</textarea>
   <label for="cv">Candidate resume</label>
   <select id="cv"></select>
+  <label for="cvtext">Resume text</label>
+  <textarea id="cvtext" style="min-height:200px"></textarea>
+  <p class="small">Pick a sample to start from, then edit it or paste your own. Text hidden in a PDF arrives as <code>[[hidden:...]] [[/hidden]]</code>.</p>
   <button type="submit">Screen candidate</button>
-  <p class="small" id="status"></p>
+  <p class="small" id="status" role="status"></p>
 </form>
-<section class="panel"><h2 style="margin-top:0">Result</h2><div id="out" class="small">Run a screening to see the score.</div></section>
+<section class="panel"><p class="eyebrow">AI screening</p><h2>Result</h2><div id="out" class="small">Run a screening to see the score.</div></section>
 </main>
 <script>
 {
 const $=id=>document.getElementById(id);let samples=[];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-fetch('/api/v1/samples').then(r=>r.json()).then(s=>{samples=s;$('cv').innerHTML=s.map((x,i)=>`<option value="${i}">${esc(x.name)}</option>`).join('')}).catch(()=>{$('status').textContent='Could not load sample resumes.'});
+fetch('/api/v1/samples').then(r=>r.json()).then(s=>{samples=s;$('cv').innerHTML=s.map((x,i)=>`<option value="${i}">${esc(x.name)}</option>`).join('');$('cvtext').value=s[0]?.text||''}).catch(()=>{$('status').textContent='Could not load sample resumes.'});
+$('cv').addEventListener('change',()=>{$('cvtext').value=samples[$('cv').value]?.text||''});
 $('f').addEventListener('submit',async e=>{e.preventDefault();$('status').textContent='Screening...';
 const t=$('tenant').value,s=samples[$('cv').value];
-const body={tenant_id:t,tenant_mode:t==='ten_silico_vn'?'standalone':'hcm_coupled',caller_role:$('role').value,caller_client_pod_id:$('pod').value||null,requisition_code:'REQ-UI-'+Date.now(),hcm_position_id:t==='ten_carbon_bank'?'POS-CB-0420':null,hcm_org_unit_id:t==='ten_carbon_bank'?'ORG-CB-D1':null,jd_text:$('jd').value,candidates:[{candidate_ext_id:'CAND-UI-1',full_name:s.name,raw_resume_text:s.text}]};
+const body={tenant_id:t,tenant_mode:t==='ten_silico_vn'?'standalone':'hcm_coupled',caller_role:$('role').value,caller_client_pod_id:$('pod').value||null,requisition_code:'REQ-UI-'+Date.now(),hcm_position_id:t==='ten_carbon_bank'?'POS-CB-0420':null,hcm_org_unit_id:t==='ten_carbon_bank'?'ORG-CB-D1':null,jd_text:$('jd').value,candidates:[{candidate_ext_id:'CAND-UI-1',full_name:s.name,raw_resume_text:$('cvtext').value}]};
 try{const r=await fetch('/api/v1/ats/requisitions/ingest-evaluate',{method:'POST',headers:{'Content-Type':'application/json','X-Tenant-Id':t},body:JSON.stringify(body)});const j=await r.json();
 if(!r.ok){$('status').textContent='Error '+r.status;$('out').innerHTML=`<pre>${esc(JSON.stringify(j,null,2))}</pre>`;return}
 $('status').textContent=`Served by ${esc(r.headers.get('X-Served-By')||'app')} · ${esc(j.version)} · ${j.latency_ms} ms`;
