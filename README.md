@@ -65,7 +65,7 @@ Then run `pip install -r lab/requirements.txt && make up`.
 
 | Port | What | Notes |
 | --- | --- | --- |
-| 8080 | Router + recruiter app | Sends each request to the **blue** or **green** slot by per-tenant weight |
+| 8080 | Router + recruiter app | Splits each tenant's requests across two app slots by weight. The slots are named `blue` and `green`, but they are just slots |
 | 8001 / 8002 | App slots blue / green | `./lab/stack slot start green --ref <git-ref>` builds and starts a ref |
 | 8090 | Status wall | Success, P99, cost per eval, leaks, PII sent to the LLM, auto-rejections, per tenant |
 | 9000 | Mock LLM | OpenAI-compatible, free, offline; `/admin/stats` shows calls and PII hits |
@@ -129,6 +129,8 @@ v2 brings dual approvals for Carbon Bank and "friendlier" rationales. It also hi
 make judge-deploy REF=<your fixed v2 branch>  # runs YOUR deploy.sh under live traffic: 0 failed requests allowed
 make judge-rollback                           # ships a build that fails 30% of requests: YOUR script must catch it and roll back within 120 s
 ```
+
+The judges score what users feel, not how you got there. Full cutover, a weighted canary, a tenant-by-tenant rollout, a dark launch behind flags, or a mix of these all count if they pass. Pick a strategy, and be ready to say why it suits these two customers and what it costs you.
 
 ### Game day
 

@@ -1,5 +1,5 @@
 # TalentFlow production simulation. Start it with `make up` (not `docker compose up`):
-# ./lab/stack builds each app slot from a git ref and wires blue/green for you.
+# ./lab/stack builds each of the two app slots from a git ref and wires the router for you.
 name: talentflow
 
 x-app: &app
