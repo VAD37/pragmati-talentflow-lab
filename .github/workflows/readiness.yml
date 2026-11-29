@@ -8,6 +8,10 @@ name: readiness
 on:
   push:
   workflow_dispatch:
+    inputs:
+      ollama_model:
+        description: "Run the app on this Ollama model instead of the mock LLM (e.g. qwen2.5:0.5b). Empty = mock."
+        default: ""
 
 concurrency:
   group: readiness-${{ github.ref }}
@@ -20,6 +24,10 @@ jobs:
   scoreboard:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # empty on push runs, so compose and lab/stack fall back to the mock LLM
+      LLM_PROVIDER: ${{ inputs.ollama_model && 'local' || '' }}
+      LLM_MODEL: ${{ inputs.ollama_model }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +48,13 @@ jobs:
           restore-keys: |
             readiness-${{ github.ref_name }}-
             readiness-main-
+
+      - name: Start Ollama and pull the model (manual runs only)
+        if: ${{ inputs.ollama_model }}
+        run: |
+          docker compose --profile local-llm up -d ollama
+          timeout 60 bash -c 'until curl -sf localhost:11434 >/dev/null; do sleep 1; done'
+          docker compose exec -T ollama ollama pull "$LLM_MODEL"
 
       - name: Start production (make up)
         run: |

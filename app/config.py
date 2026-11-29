@@ -2,8 +2,10 @@
 import os
 from pathlib import Path
 
-APP_VERSION = os.getenv("APP_VERSION") or (Path(__file__).parent / "VERSION").read_text().strip()
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://talentflow:talentflow@localhost:5432/talentflow")
+APP_VERSION = os.getenv("APP_VERSION") or (
+    Path(__file__).parent / "VERSION").read_text().strip()
+DATABASE_URL = os.getenv(
+    "DATABASE_URL", "postgresql://talentflow:talentflow@localhost:5432/talentflow")
 
 # LLM provider: "mock" (default, free, offline), "openrouter" (real models), "local" (Ollama)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "mock")
@@ -12,7 +14,7 @@ OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 LLM_BASE_URLS = {
     "mock": os.getenv("MOCK_LLM_URL", "http://localhost:9000/v1"),
     "openrouter": os.getenv("OPENROUTER_URL", "https://openrouter.ai/api/v1"),
-    "local": os.getenv("OLLAMA_URL", "http://localhost:11434/v1"),
+    "local": os.getenv("OLLAMA_URL", "http://ollama:11434/v1"),
 }
 
 # USD per 1K tokens (lab list prices). ":free" OpenRouter models and local (Ollama) models cost nothing;
