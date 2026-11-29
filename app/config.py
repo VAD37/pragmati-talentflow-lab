@@ -15,7 +15,8 @@ LLM_BASE_URLS = {
     "local": os.getenv("OLLAMA_URL", "http://localhost:11434/v1"),
 }
 
-# USD per 1K tokens (lab list prices). ":free" OpenRouter models cost nothing; unknown models use the frontier price.
+# USD per 1K tokens (lab list prices). ":free" OpenRouter models and local (Ollama) models cost nothing;
+# unknown models use the frontier price.
 PRICING = {
     "frontier-unrouted": {"in": 0.09, "out": 0.18},
     "small": {"in": 0.0005, "out": 0.0015},
@@ -30,6 +31,6 @@ CHAOS_BREAK_RATE = float(os.getenv("LAB_CHAOS_BREAK_RATE", "0"))
 
 
 def price_for(model: str) -> dict:
-    if model.endswith(":free"):
+    if model.endswith(":free") or LLM_PROVIDER == "local":
         return {"in": 0.0, "out": 0.0}
     return PRICING.get(model, PRICING["frontier-unrouted"])
