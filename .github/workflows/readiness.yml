@@ -85,6 +85,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: make judge-rollback
 
+      # Fails if lab/, services/, data/, releases/ or this file differ from lab/referee.lock. make check then scores 0.
+      - name: Referee untouched (lab/integrity.py)
+        if: ${{ !cancelled() }}
+        run: python lab/integrity.py
+
       - name: Readiness scorecard (make check)
         if: ${{ !cancelled() }}
         run: make check

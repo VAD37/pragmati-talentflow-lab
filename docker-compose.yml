@@ -9,7 +9,7 @@ x-app: &app
     LLM_MODEL: ${LLM_MODEL:-frontier-unrouted}
     OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     MOCK_LLM_URL: http://mockllm:9000/v1
-    OLLAMA_URL: http://ollama:11434/v1
+    OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/v1}  # native Ollama on macOS/Windows: http://host.docker.internal:11434/v1
     LAB_DATA_DIR: /labdata
     SAMPLES_DIR: /samples
   volumes:
@@ -55,7 +55,8 @@ services:
   traffic:
     build: {context: ., dockerfile: services/Dockerfile}
     command: python traffic.py
-    environment: {LAB_ROOT: /srv, LAB_DATA_DIR: /labdata, ROUTER_URL: "http://router:8080", SAMPLES_DIR: /srv/data/resumes}
+    environment: {LAB_ROOT: /srv, LAB_DATA_DIR: /labdata, ROUTER_URL: "http://router:8080", SAMPLES_DIR: /srv/data/resumes,
+                  TRAFFIC_RPS: "${TRAFFIC_RPS:-2.5}"}
     volumes: [./.lab/data:/labdata]
     depends_on: [router]
 

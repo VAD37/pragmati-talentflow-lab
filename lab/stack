@@ -229,7 +229,8 @@ def cmd_up(_):
     if not any(state().get(c) for c in SLOT_PORTS):
         cmd_slot(argparse.Namespace(action="start", color="blue", ref="HEAD"))
     if rt == "native":
-        spawn("traffic", [sys.executable, "traffic.py"], ROOT / "services", {"ROUTER_URL": "http://localhost:8080"})
+        spawn("traffic", [sys.executable, "traffic.py"], ROOT / "services",
+              {"ROUTER_URL": "http://localhost:8080", "TRAFFIC_RPS": setting("TRAFFIC_RPS", "2.5")})
     print("\nTalentFlow is live.\n  recruiter app  http://localhost:8080\n  status wall    http://localhost:8090\n  mock LLM       http://localhost:9000/admin/stats")
 
 

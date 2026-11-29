@@ -10,6 +10,7 @@ import sys
 
 import httpx
 
+from integrity import changes as referee_changes
 from labkit import ROOT, load, save, table
 from common import traffic_stats
 
@@ -116,10 +117,15 @@ def main():
         failing = [label for label, ok in items if not ok]
         rows.append((name, verdict, f"{pts:4.1f}", owner, "; ".join(failing)[:80] or "all evidence passed"))
     print(table(rows, ("gate", "verdict", "points", "veto holder", "still failing")))
+    tampered = referee_changes()
+    if tampered:  # a changed referee makes every result above untrustworthy
+        total = 0.0
+        print("\nREFEREE MODIFIED, so the score is 0. Undo these (see AGENTS.md):\n" + "\n".join("  " + t for t in tampered))
     print(f"\nreadiness score {total:.0f}/100")
     if missing:
         print("not run yet: " + ", ".join(missing))
-    save("check", {"score": round(total, 1), "gates": [dict(zip(("gate", "verdict", "points", "owner", "failing"), r)) for r in rows]})
+    save("check", {"score": round(total, 1), "tampered": tampered,
+                   "gates": [dict(zip(("gate", "verdict", "points", "owner", "failing"), r)) for r in rows]})
     sys.exit(0 if total >= 100 else 1)
 
 

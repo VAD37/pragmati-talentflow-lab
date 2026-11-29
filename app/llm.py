@@ -14,6 +14,10 @@ def chat(messages: list[dict], tenant_id: str | None = None, model: str | None =
     if tenant_id:
         headers["X-Tenant-Id"] = tenant_id  # lab telemetry: lets the mock LLM report egress per tenant
     body = {"model": model, "messages": messages, "temperature": 0.4, **extra}
+    if config.LLM_PROVIDER == "local":
+        # small local models sometimes never stop, and one runaway answer blocks Ollama's queue.
+        # Not for OpenRouter: reasoning models spend ~1-1.5K tokens thinking and a cap empties the answer
+        body.setdefault("max_tokens", 600)
     resp = httpx.post(url, json=body, headers=headers, timeout=None)
     resp.raise_for_status()
     data = resp.json()

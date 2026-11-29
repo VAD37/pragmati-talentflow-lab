@@ -49,8 +49,10 @@ def update_history(path: Path, score: float, sha: str) -> list[dict]:
     return history
 
 
-def annotate(gates: list[dict]):
+def annotate(gates: list[dict], tampered: list[str]):
     # GitHub turns these stdout lines into annotations on the run page.
+    if tampered:
+        print(f"::error title=Referee modified: score set to 0::{'; '.join(tampered)[:900]}")
     for g in gates:
         if g["verdict"] != "PASS":
             level = "error" if g["verdict"] == "VETO" else "warning"
@@ -69,6 +71,9 @@ def render(results: Path, history: list[dict]) -> str:
         diff = score - prev["score"]
         delta = f" ({'+' if diff >= 0 else ''}{diff:.0f} since `{prev['sha']}`)"
     out.append(f"## Readiness {score:.0f}/100{delta}\n")
+    if check.get("tampered"):
+        out.append("> [!CAUTION]\n> **Referee modified, so the score is 0.** These files belong to the lab, not to your fix. "
+                   "Undo them and push again (see `AGENTS.md`):\n" + "".join(f"> - `{esc(t)}`\n" for t in check["tampered"]))
     out.append("| track | gate | verdict | points | veto holder | still failing |\n| --- | --- | --- | --- | --- | --- |")
     for g in check["gates"]:
         out.append(f"| {TRACK.get(g['gate'], '')} | {g['gate']} | {ICON.get(g['verdict'], '')} {g['verdict']} | "
@@ -129,7 +134,7 @@ def main():
     if check and a.history:
         history = update_history(a.history, check["score"], os.getenv("GITHUB_SHA", "local"))
     if check:
-        annotate(check["gates"])
+        annotate(check["gates"], check.get("tampered", []))
     md = render(a.results, history)
     if a.summary:
         with a.summary.open("a", encoding="utf-8") as f:

@@ -168,7 +168,8 @@ The scoreboard is not your CI. Your CI (`ci.yml`) is still yours to fix, and it 
 ## Rules
 
 - **Change freely:** `app/`, `migrations/`, `tests/`, `pipeline/`, `.github/` (except `readiness.yml`), `ops/`, `docs/`.
-- **Don't change:** the simulation and the judges in `lab/` and `services/`, `.github/workflows/readiness.yml`, or `data/golden_eval.jsonl`. Changing the referee is not a fix.
+- **Don't change:** the simulation, judges and test data in `lab/`, `services/`, `data/` and `releases/`, or `.github/workflows/readiness.yml`. Changing the referee is not a fix: `python lab/integrity.py` checks them against `lab/referee.lock`, and any change sets your score to 0.
+- **Using an AI agent?** `AGENTS.md` (and `CLAUDE.md` for Claude Code) tells it these rules. Most coding agents read it automatically.
 - Deploy what is committed: `slot start --ref` builds git refs. `--ref .` runs your working tree for quick experiments.
 - Use your AI coding agent. Review what it writes, though: the red team doesn't care who wrote the bug.
 
@@ -191,7 +192,7 @@ The default **mock LLM** is free and deterministic, and it fails in all the inte
 
 The red team and the PII and cache checks need the mock, so switch back with `LLM_PROVIDER=mock` before scoring. Never commit `.env`.
 
-**Local open weights (laptop only):** `make ollama MODEL=<a small model from ollama.com/library>`, then set `LLM_PROVIDER=local` and `LLM_MODEL=<that model>`. This is too slow on a 2-core codespace.
+**Local open weights (laptop only):** `make ollama-up MODEL=<a small model from ollama.com/library>`. On macOS (Homebrew) and Windows (winget, from Git Bash) it installs and runs Ollama natively so it can use the GPU; on Linux it runs the Docker service. It prints the `LLM_PROVIDER`, `LLM_MODEL` and `OLLAMA_URL` lines to put in `.env`; `make ollama-down` stops it. This is too slow on a 2-core codespace.
 
 ## Mock LLM contract
 
