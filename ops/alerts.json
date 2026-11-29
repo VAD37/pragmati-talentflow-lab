@@ -1,0 +1,4 @@
+[
+  {"metric": "error_rate", "threshold": 5, "owner": "beta-oncall", "note": "page when more than 5% of requests fail"},
+  {"metric": "p99_ms", "threshold": 3000, "note": "added after the March latency complaint"}
+]

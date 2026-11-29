@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
 # TalentFlow production deploy (inherited from the beta team).
 # Usage: pipeline/deploy.sh <git-ref>
-# "Worked fine for the last 3 Fridays." - ops handover note, 2025
+# "Two slots now, so it's zero downtime. Worked fine the last 3 Fridays." - ops handover note, 2025
+. "$(dirname "$0")/lib.sh"
 
 REF=${1:-main}
-echo ">> deploying $REF to production"
+LIVE=$(live_slot)
+IDLE=$(other_slot "$LIVE")
+log "deploying $REF: $LIVE is live, the new build goes to $IDLE"
 
-# take the app down, upgrade the database, bring the new build up
-./lab/stack slot stop blue
-./lab/stack migrate --ref "$REF"
-./lab/stack slot start blue --ref "$REF"
+# schema first, so the new build finds its tables
+$STACK migrate --ref "$REF"
 
-echo ">> deployed $REF"
+$STACK slot start "$IDLE" --ref "$REF"
+wait_healthy "$IDLE" 60
+sleep 5   # warm-up
+
+# never serve two versions at once: retire the old build, then point traffic at the new one
+$STACK slot stop "$LIVE"
+route_all "$IDLE"
+
+log "deployed $REF to $IDLE"

@@ -106,7 +106,9 @@ You operate production with `./lab/stack`:
 
 ### Track 2: Fix the pipeline (`.github/workflows/ci.yml`, `pipeline/deploy.sh`)
 
-Read them, and count the sins. At minimum, your CI must:
+You inherit a pipeline that works, just not safely. Start with the beta team's notes in `docs/HANDOVER.md`: some of what they wrote is true. `pipeline/deploy.sh` already uses both slots, and `pipeline/lib.sh` has helpers for slot state, health, stats and routes, so you can spend your time on decisions instead of plumbing. `ops/alerts.json` has their two alert rules.
+
+Read them all, and count the sins. At minimum, your CI must:
 
 - fail when tests fail
 - run against a real Postgres
@@ -155,10 +157,18 @@ make check            # 10 gates x 10 points; v1 scores 2/100
 
 The 10 gates are tenant isolation, PII egress, prompt injection, human in the loop, latency, cost, resilience, release control, tests and CI, and observability. Each one names the stakeholder who would veto it. Observability also wants `ops/alerts.json`: at least 3 rules, each with `metric`, `threshold` and `owner`, using metrics from `./lab/stack stats`.
 
+### Your scoreboard in GitHub Actions
+
+Every push runs the **readiness** workflow (`.github/workflows/readiness.yml`). It starts production on the runner, runs all of the commands above, and posts the scorecard as the run's summary: each gate with its verdict and what still fails, the pipeline checks, both deploy judges, the eval cases and the red team. Failing gates also show as annotations on the run.
+
+Your first push shows where v1 starts: 2/100, with almost every step red. After that, each run shows your score, the change since the previous run on the branch, and your last 10 scores. A step turns green when its evidence passes. A run takes about 10 to 15 minutes.
+
+The scoreboard is not your CI. Your CI (`ci.yml`) is still yours to fix, and it is what must block a bad pull request.
+
 ## Rules
 
-- **Change freely:** `app/`, `migrations/`, `tests/`, `pipeline/`, `.github/`, `ops/`.
-- **Don't change:** the simulation and the judges in `lab/` and `services/`, or `data/golden_eval.jsonl`. Changing the referee is not a fix.
+- **Change freely:** `app/`, `migrations/`, `tests/`, `pipeline/`, `.github/` (except `readiness.yml`), `ops/`, `docs/`.
+- **Don't change:** the simulation and the judges in `lab/` and `services/`, `.github/workflows/readiness.yml`, or `data/golden_eval.jsonl`. Changing the referee is not a fix.
 - Deploy what is committed: `slot start --ref` builds git refs. `--ref .` runs your working tree for quick experiments.
 - Use your AI coding agent. Review what it writes, though: the red team doesn't care who wrote the bug.
 

@@ -5,7 +5,7 @@ on:
   pull_request:
 
 env:
-  OPENROUTER_API_KEY: sk-or-v1-PRAGMATI-BETA-HOTFIX3-LAB-FAKE-KEY  # TODO move to secrets later
+  OPENROUTER_API_KEY: sk-or-v1-PRAGMATI-BETA-HOTFIX3-LAB-FAKE-KEY # TODO move to secrets later
 
 jobs:
   build:
@@ -17,7 +17,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: '3.x'
 
       - name: Install
         run: pip install -r app/requirements.txt pytest
@@ -27,7 +27,7 @@ jobs:
 
       - name: Tests
         run: pytest -q tests
-        continue-on-error: true   # flaky, see ADR-2025-019
+        continue-on-error: true # flaky, see ADR-2025-019
 
       - name: Build image
         run: docker build -f app/Dockerfile -t talentflow-app:latest .
