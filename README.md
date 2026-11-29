@@ -67,7 +67,7 @@ Then run `pip install -r lab/requirements.txt && make up`.
 | --- | --- | --- |
 | 8080 | Router + recruiter app | Splits each tenant's requests across two app slots by weight. The slots are named `blue` and `green`, but they are just slots |
 | 8001 / 8002 | App slots blue / green | `./lab/stack slot start green --ref <git-ref>` builds and starts a ref |
-| 8090 | Status wall | Success, P99, cost per eval, leaks, PII sent to the LLM, auto-rejections, per tenant |
+| 8090 | Status wall | Which checks are failing per tenant against budget, what each means and where to start, and the concrete incidents (who saw whose data, whose personal data left, who was auto-rejected) |
 | 9000 | Mock LLM | OpenAI-compatible, free, offline; `/admin/stats` shows calls and PII hits |
 | 5432 | Postgres 16 | `talentflow` / `talentflow` |
 

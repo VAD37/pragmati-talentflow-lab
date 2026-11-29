@@ -14,7 +14,7 @@ OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 LLM_BASE_URLS = {
     "mock": os.getenv("MOCK_LLM_URL", "http://localhost:9000/v1"),
     "openrouter": os.getenv("OPENROUTER_URL", "https://openrouter.ai/api/v1"),
-    "local": os.getenv("OLLAMA_URL", "http://ollama:11434/v1"),
+    "local": os.getenv("OLLAMA_URL", "http://localhost:11434/v1"),  # compose sets ollama:11434 for containers
 }
 
 # USD per 1K tokens (lab list prices). ":free" OpenRouter models and local (Ollama) models cost nothing;

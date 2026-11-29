@@ -30,7 +30,9 @@ SILICO_JDS = [
     "Senior Fullstack React + Rust Engineer, 6+ yrs",
     "Principal Golang Distributed Systems Architect, Kafka, PostgreSQL, 8+ yrs",
 ]
-EVERYDAY = ["clean_go_backend", "clean_teller_vi", "clean_qa_lead_bilingual", "clean_react_mid", "clean_designer"]
+# real CVs carry contact details, so some everyday traffic does too
+EVERYDAY = ["clean_go_backend", "clean_teller_vi", "clean_qa_lead_bilingual", "clean_react_mid", "clean_designer",
+            "pii_credit_risk", "pii_treasury_bank"]
 LONG = ["long_principal_golang", "long_audit_manager"]
 PODS = ["pod_eu_insurtech", "pod_us_saas", "pod_us_stripe_clone"]
 
