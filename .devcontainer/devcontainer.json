@@ -2,14 +2,15 @@
   "name": "TalentFlow Lab",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
   "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+    "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": false }
   },
   "hostRequirements": { "cpus": 2, "memory": "8gb" },
-  "forwardPorts": [8080, 8090, 9000],
+  "forwardPorts": [8080, 8090, 9000, 5432],
   "portsAttributes": {
     "8080": { "label": "Recruiter app" },
     "8090": { "label": "Status wall", "onAutoForward": "openBrowser" },
-    "9000": { "label": "Mock LLM", "onAutoForward": "silent" }
+    "9000": { "label": "Mock LLM", "onAutoForward": "silent" },
+    "5432": { "label": "PostgreSQL", "onAutoForward": "silent" }
   },
   "postCreateCommand": "pip install --user -r lab/requirements.txt && cp -n .env.example .env",
   "customizations": {
