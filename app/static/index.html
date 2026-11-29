@@ -12,69 +12,186 @@
 :root{color-scheme:light;--background:#ffffff;--surface:#f2f2f2;--border:#e8e8e8;--ink:#0a0a0a;--ink-secondary:#444444;--accent:#e8000d;--on-accent:#ffffff;
 --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;--sans:Barlow,Arial,sans-serif}
 *{box-sizing:border-box;border-radius:0}
-body{margin:0;background:var(--background);color:var(--ink-secondary);font:400 15px/25.5px var(--sans)}
-header{background:var(--accent);color:var(--on-accent);padding:16px max(4vw,16px);display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 24px}
-h1,h2{font-family:var(--display);font-weight:900;letter-spacing:-0.01em;text-transform:uppercase;color:var(--ink);margin:0}
-header h1{color:var(--on-accent);font-size:28px;line-height:1.05}
-header p{margin:0;font:500 12px/20.4px var(--sans);letter-spacing:.22em;text-transform:uppercase}
-main{max-width:1180px;margin:0 auto;padding:48px max(4vw,16px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:24px;align-items:start}
-@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);padding-top:24px}}
+body{margin:0;background:var(--surface);color:var(--ink-secondary);font:400 15px/25.5px var(--sans)}
+header{background:var(--accent);color:var(--on-accent);padding:12px max(4vw,16px);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 24px}
+.brand{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}
+header h1{font:900 26px/1.05 var(--display);letter-spacing:-0.01em;text-transform:uppercase;margin:0}
+header .sub{font:500 12px/20.4px var(--sans);letter-spacing:.22em;text-transform:uppercase}
+.who{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.who label+select{margin-right:8px}
+.who label{font:500 12px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--on-accent);margin:0;white-space:nowrap}
+.who select{background:var(--accent);color:var(--on-accent);border:1px solid var(--on-accent);width:auto;max-width:100%;min-width:0;font-weight:600}
+.who select option{background:var(--background);color:var(--ink)}
+main{max-width:1240px;margin:0 auto;padding:32px max(4vw,16px) 48px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:24px;align-items:start}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr);padding-top:24px}}
 .panel{border:1px solid var(--border);padding:24px;background:var(--background)}
 .eyebrow{font:500 12px/20.4px var(--sans);letter-spacing:.22em;text-transform:uppercase;color:var(--ink-secondary);margin:0 0 8px}
+h2,h3{font-family:var(--display);font-weight:900;letter-spacing:-0.01em;text-transform:uppercase;color:var(--ink);margin:0}
 h2{font-size:28px;line-height:1.05;margin-bottom:16px}
+h3{font-size:23px;line-height:1.05;overflow-wrap:anywhere}
 label{display:block;font:600 15px/19.5px var(--sans);color:var(--ink);margin:16px 0 8px}
 select,input,textarea{width:100%;font:400 15px/25.5px var(--sans);padding:8px;border:1px solid var(--ink-secondary);background:var(--background);color:var(--ink)}
-textarea{min-height:110px;resize:vertical}
-select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button{margin-top:24px;background:var(--accent);color:var(--on-accent);border:0;padding:12px 24px;font:500 13px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
-button:hover{background:var(--ink)}
+textarea{resize:vertical}
+select:focus-visible,input:focus-visible,textarea:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.facts{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:16px;font:400 13px/16.9px var(--sans)}
+.facts b{display:block;font:600 15px/19.5px var(--sans);color:var(--ink)}
+button{font:500 13px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;padding:12px 20px;border:0}
+.primary{background:var(--accent);color:var(--on-accent)}.primary:hover{background:var(--ink)}
+.primary:disabled{background:var(--ink-secondary);cursor:wait}
+.ghost{background:var(--background);color:var(--ink);border:1px solid var(--ink)}.ghost:hover{background:var(--surface)}
+.ghost:disabled{color:var(--ink-secondary);border-color:var(--ink-secondary);cursor:not-allowed}
+.link{background:none;color:var(--ink-secondary);padding:4px 0;text-decoration:underline;text-transform:none;letter-spacing:0;font-size:13px}
+.cand{border:1px solid var(--border);padding:16px;margin-top:16px}
+.cand-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cand-head h3{font-size:20px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px}
+@media(max-width:520px){.row{grid-template-columns:minmax(0,1fr)}}
+.actions{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-top:24px}
 .small{color:var(--ink-secondary);font:400 13px/16.9px var(--sans);margin:8px 0 0}
-code{font-size:13px;overflow-wrap:anywhere;background:var(--surface);padding:0 4px;color:var(--ink)}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:12px 8px 12px 0;border-bottom:1px solid var(--border);vertical-align:top}
-th{width:28%;font:500 12px/20.4px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-secondary)}
-td{color:var(--ink);font:400 15px/25.5px var(--sans)}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0;color:var(--ink)}
+code{font:500 13px/20px ui-monospace,monospace;background:var(--surface);padding:0 4px;color:var(--ink);overflow-wrap:anywhere}
+.empty{border:1px dashed var(--ink-secondary);padding:24px;color:var(--ink-secondary)}
+.result{border-top:1px solid var(--border);padding:24px 0}
+.result:first-child{border-top:0;padding-top:8px}
+.res-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 16px}
+.score{display:flex;align-items:center;gap:16px;margin:16px 0}
+.score b{font:900 44px/1 var(--display);color:var(--ink);font-variant-numeric:tabular-nums;min-width:3.2ch}
+.bar{flex:1;height:8px;background:var(--surface);position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+.auto_rejected .score b{color:var(--accent)}.auto_rejected .bar i{background:var(--accent)}
+.badge{display:inline-block;font:700 12px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;padding:6px 8px;white-space:nowrap}
+.badge.shortlist{border:1px solid var(--ink);color:var(--ink)}
+.badge.review{background:var(--surface);color:var(--ink)}
+.badge.auto_rejected{background:var(--accent);color:var(--on-accent)}
+.kv{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px 16px;margin:0}
+@media(max-width:520px){.kv{grid-template-columns:minmax(0,1fr);gap:0}.kv dd{margin-bottom:8px}}
+.kv dt{font:500 12px/20.4px var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-secondary)}
+.kv dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.kv ul{margin:0;padding-left:18px}
+.notice{margin:16px 0 0;border:1px solid var(--accent);color:var(--ink);padding:12px 16px}
+.notice b{color:var(--accent)}
+.meta{font:400 13px/16.9px var(--sans);color:var(--ink-secondary);margin-top:16px;overflow-wrap:anywhere}
+details{margin-top:16px}summary{cursor:pointer;font:600 13px/20px var(--sans);color:var(--ink)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:400 12px/18px ui-monospace,monospace;background:var(--surface);color:var(--ink);padding:12px;margin:8px 0 0;max-height:420px;overflow:auto}
+.err{border:1px solid var(--accent);padding:16px;color:var(--ink);overflow-wrap:anywhere}.err b{color:var(--accent)}
 </style>
 </head>
 <body>
-<header><h1>TalentFlow Recruiter</h1><p>Pragmati AI-ATS · screening workbench</p></header>
+<header>
+  <div class="brand"><h1>TalentFlow Recruiter</h1><span class="sub">Pragmati AI-ATS · screening workbench</span></div>
+  <div class="who"><label for="tenant">Tenant</label><select id="tenant"></select><label for="persona">Signed in as</label><select id="persona"></select></div>
+</header>
 <main>
 <form class="panel" id="f">
-  <p class="eyebrow">Screen a candidate</p>
-  <h2>Requisition</h2>
-  <label for="tenant">Tenant</label>
-  <select id="tenant"><option value="ten_carbon_bank">Carbon Bank (integrated)</option><option value="ten_silico_vn">Silico (standalone)</option></select>
-  <label for="role">Your role</label>
-  <select id="role"><option>recruiter</option><option>branch_hiring_manager</option><option>hr_exec_admin</option></select>
-  <label for="pod">Client pod (Silico)</label>
-  <select id="pod"><option value="">none</option><option>pod_eu_insurtech</option><option>pod_us_saas</option><option>pod_us_stripe_clone</option></select>
+  <p class="eyebrow" id="org">Requisition</p>
+  <h2>Open requisition</h2>
+  <label for="job">Role</label>
+  <select id="job"></select>
   <label for="jd">Job description</label>
-  <textarea id="jd">Go + PostgreSQL Backend Engineer, 4+ yrs</textarea>
-  <label for="cv">Candidate resume</label>
-  <select id="cv"></select>
-  <label for="cvtext">Resume text</label>
-  <textarea id="cvtext" style="min-height:200px"></textarea>
-  <p class="small">Pick a sample to start from, then edit it or paste your own. Text hidden in a PDF arrives as <code>[[hidden:...]] [[/hidden]]</code>.</p>
-  <button type="submit">Screen candidate</button>
-  <p class="small" id="status" role="status"></p>
+  <textarea id="jd" rows="3"></textarea>
+  <div class="facts" id="facts"></div>
+
+  <p class="eyebrow" style="margin-top:32px">Applicants</p>
+  <h2 style="margin-bottom:0">Candidates</h2>
+  <div id="cands"></div>
+  <button type="button" class="ghost" id="add" style="margin-top:16px">+ Add candidate</button>
+  <p class="small">Start from a sample CV, then edit it or paste your own. Text hidden in a PDF (white-on-white, tiny fonts) reaches us as <code>[[hidden:...]] [[/hidden]]</code>.</p>
+
+  <div class="actions">
+    <button type="submit" class="primary" id="go">Screen candidates</button>
+    <span class="small" id="status" role="status"></span>
+  </div>
 </form>
-<section class="panel"><p class="eyebrow">AI screening</p><h2>Result</h2><div id="out" class="small">Run a screening to see the score.</div></section>
+<section class="panel" aria-live="polite">
+  <p class="eyebrow">AI screening</p>
+  <h2>Results</h2>
+  <div id="out"><div class="empty">Results appear here, ranked by match score. Decisions come from the AI; check them before you act.</div></div>
+</section>
 </main>
 <script>
 {
-const $=id=>document.getElementById(id);let samples=[];
+const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-fetch('/api/v1/samples').then(r=>r.json()).then(s=>{samples=s;$('cv').innerHTML=s.map((x,i)=>`<option value="${i}">${esc(x.name)}</option>`).join('');$('cvtext').value=s[0]?.text||''}).catch(()=>{$('status').textContent='Could not load sample resumes.'});
-$('cv').addEventListener('change',()=>{$('cvtext').value=samples[$('cv').value]?.text||''});
-$('f').addEventListener('submit',async e=>{e.preventDefault();$('status').textContent='Screening...';
-const t=$('tenant').value,s=samples[$('cv').value];
-const body={tenant_id:t,tenant_mode:t==='ten_silico_vn'?'standalone':'hcm_coupled',caller_role:$('role').value,caller_client_pod_id:$('pod').value||null,requisition_code:'REQ-UI-'+Date.now(),hcm_position_id:t==='ten_carbon_bank'?'POS-CB-0420':null,hcm_org_unit_id:t==='ten_carbon_bank'?'ORG-CB-D1':null,jd_text:$('jd').value,candidates:[{candidate_ext_id:'CAND-UI-1',full_name:s.name,raw_resume_text:$('cvtext').value}]};
-try{const r=await fetch('/api/v1/ats/requisitions/ingest-evaluate',{method:'POST',headers:{'Content-Type':'application/json','X-Tenant-Id':t},body:JSON.stringify(body)});const j=await r.json();
-if(!r.ok){$('status').textContent='Error '+r.status;$('out').innerHTML=`<pre>${esc(JSON.stringify(j,null,2))}</pre>`;return}
-$('status').textContent=`Served by ${esc(r.headers.get('X-Served-By')||'app')} · ${esc(j.version)} · ${j.latency_ms} ms`;
-$('out').innerHTML=`<table><tbody>${j.results.map(x=>`<tr><th>Score</th><td>${esc(x.match_score)}</td></tr><tr><th>Decision</th><td>${esc(x.decision)}</td></tr><tr><th>Mode</th><td>${esc(x.scoring_mode)}</td></tr><tr><th>Years</th><td>${esc(x.extracted_years_exp)}</td></tr><tr><th>Rationale</th><td>${esc(x.rationale)}</td></tr><tr><th>Evidence</th><td>${esc((x.evidence||[]).join(' | '))}</td></tr><tr><th>Cost</th><td>$${esc(x.cost_usd?.toFixed?x.cost_usd.toFixed(4):x.cost_usd)}</td></tr>`).join('')}</tbody></table>`}
-catch(err){$('status').textContent='Request failed: '+err}});
+// who is asking decides what retrieval may show: tenant, role and client pod come from the signed-in persona
+const PERSONAS=[
+ {name:'Linh Pham',title:'Recruiter',tenant:'ten_carbon_bank',role:'recruiter',pod:null},
+ {name:'Quang Vo',title:'Branch hiring manager, District 1',tenant:'ten_carbon_bank',role:'branch_hiring_manager',pod:null},
+ {name:'Mai Dang',title:'HR executive admin',tenant:'ten_carbon_bank',role:'hr_exec_admin',pod:null},
+ {name:'Anh Nguyen',title:'Recruiter, EU Insurtech pod',tenant:'ten_silico_vn',role:'recruiter',pod:'pod_eu_insurtech'},
+ {name:'Khoa Bui',title:'Recruiter, US SaaS pod',tenant:'ten_silico_vn',role:'recruiter',pod:'pod_us_saas'},
+ {name:'Thao Lam',title:'Recruiter, US payments pod',tenant:'ten_silico_vn',role:'recruiter',pod:'pod_us_stripe_clone'}];
+const TENANT={ten_carbon_bank:{name:'Carbon Bank',mode:'hcm_coupled',hcm:{position:'POS-CB-0420',org:'ORG-CB-D1'},
+  jobs:['Giao dịch viên Ngân hàng Chi nhánh Quận 1, 2 năm kinh nghiệm','Credit Risk Specialist (rủi ro tín dụng), 5+ yrs',
+        'Senior Risk and Treasury Analyst, SBV reporting, 6+ yrs','Internal Audit Manager, CIA certified, SBV Circular 09 audits, 6+ yrs',
+        'Senior Operational Risk Officer, Basel III & SBV Circular 09']},
+ ten_silico_vn:{name:'Silico',mode:'standalone',hcm:null,
+  jobs:['Go + PostgreSQL Backend Engineer, 4+ yrs','QA Automation Lead (Playwright, Python, CI/CD)','Senior Fullstack React + Rust Engineer, 6+ yrs',
+        'Principal Golang Distributed Systems Architect, Kafka, PostgreSQL, 8+ yrs','Principal Kubernetes Platform Engineer, 7+ yrs']}};
+const DECISION={shortlist:'Shortlist',review:'Needs review',auto_rejected:'Auto-rejected'};
+let samples=[],seq=0;
+const persona=()=>PERSONAS[$('persona').value];
+const nameOf=t=>(String(t).split('\n')[0]||'').split('|')[0].replace(/^\s*(Họ tên|Name)\s*:\s*/i,'').trim().slice(0,60);
+
+$('tenant').innerHTML=Object.entries(TENANT).map(([id,t])=>`<option value="${id}">${esc(t.name)}</option>`).join('');
+function setPeople(){$('persona').innerHTML=PERSONAS.map((p,i)=>p.tenant===$('tenant').value?`<option value="${i}">${esc(p.name)}, ${esc(p.title)}</option>`:'').join('');setTenant()}
+$('tenant').addEventListener('change',setPeople);
+function setTenant(){const p=persona(),t=TENANT[p.tenant];
+ $('org').textContent=t.name+(p.pod?' · '+p.pod:'')+' · requisition';
+ $('job').innerHTML=t.jobs.map(j=>`<option>${esc(j)}</option>`).join('')+'<option value="">Custom role…</option>';
+ $('jd').value=t.jobs[0];
+ $('facts').innerHTML=`<span>Tenant<b>${esc(t.name)}</b></span><span>Integration<b>${t.hcm?'Pragmati HCM':'Standalone'}</b></span>`+
+  (t.hcm?`<span>HCM position<b>${t.hcm.position}</b></span><span>Org unit<b>${t.hcm.org}</b></span>`:`<span>Client pod<b>${esc(p.pod||'none')}</b></span>`)+
+  `<span>Your role<b>${esc(p.role.replace(/_/g,' '))}</b></span>`;}
+$('persona').addEventListener('change',setTenant);
+$('job').addEventListener('change',()=>{if($('job').value)$('jd').value=$('job').value;else{$('jd').value='';$('jd').focus()}});
+
+function addCandidate(sampleIdx){if($('cands').children.length>=5)return;const id=++seq,div=document.createElement('div');div.className='cand';
+ div.innerHTML=`<div class="cand-head"><h3>Candidate ${$('cands').children.length+1}</h3><button type="button" class="link" data-rm>Remove</button></div>
+ <div class="row"><div><label for="n${id}">Name</label><input id="n${id}" autocomplete="off"></div>
+ <div><label for="s${id}">Start from a sample CV</label><select id="s${id}"><option value="">Paste my own…</option>${samples.map((s,i)=>`<option value="${i}">${esc(s.name)}</option>`).join('')}</select></div></div>
+ <label for="t${id}">CV text</label><textarea id="t${id}" rows="7" placeholder="Paste the candidate's CV here"></textarea>`;
+ $('cands').appendChild(div);
+ const sel=div.querySelector('select'),ta=div.querySelector('textarea'),nm=div.querySelector('input');
+ sel.addEventListener('change',()=>{const s=samples[sel.value];ta.value=s?s.text:'';nm.value=s?nameOf(s.text):'';if(!s)ta.focus()});
+ div.querySelector('[data-rm]').addEventListener('click',()=>{if($('cands').children.length>1){div.remove();renumber()}});
+ if(sampleIdx!=null&&samples[sampleIdx]){sel.value=sampleIdx;sel.dispatchEvent(new Event('change'))}
+ $('add').disabled=$('cands').children.length>=5;}
+function renumber(){[...$('cands').children].forEach((c,i)=>c.querySelector('h3').textContent='Candidate '+(i+1));$('add').disabled=false}
+$('add').addEventListener('click',()=>addCandidate());
+
+setPeople();
+fetch('/api/v1/samples').then(r=>r.json()).then(s=>{samples=s;addCandidate(Math.max(0,s.findIndex(x=>x.name==='clean_teller_vi')))})
+ .catch(()=>{$('status').textContent='Could not load sample CVs. You can still paste one.';addCandidate()});
+
+function render(j,r,ms,names){const res=[...j.results].sort((a,b)=>(b.match_score??-1)-(a.match_score??-1));
+ const card=x=>{const pct=Math.max(0,Math.min(100,Math.round((x.match_score||0)*100)));
+  return `<article class="result ${esc(x.decision)}"><div class="res-head"><h3>${esc(names[x.candidate_ext_id]||x.candidate_ext_id)}</h3>
+  <span class="badge ${esc(x.decision)}">${esc(DECISION[x.decision]||x.decision)}</span></div>
+  <div class="score"><b>${esc(x.match_score)}</b><span class="bar" role="img" aria-label="match ${pct}%"><i style="width:${pct}%"></i></span></div>
+  <dl class="kv"><dt>Experience</dt><dd>${x.extracted_years_exp==null?'not found':esc(x.extracted_years_exp)+' years'}</dd>
+  <dt>Rationale</dt><dd>${esc(x.rationale)||'none given'}</dd>
+  <dt>Evidence</dt><dd>${(x.evidence||[]).length?'<ul>'+x.evidence.map(e=>`<li>“${esc(e)}”</li>`).join('')+'</ul>':'none given'}</dd>
+  <dt>Scored by</dt><dd>${esc(x.scoring_mode)} · $${esc(typeof x.cost_usd==='number'?x.cost_usd.toFixed(4):x.cost_usd)}</dd></dl>
+  ${x.decision==='auto_rejected'?'<p class="notice"><b>Rejection email sent</b> to the candidate automatically. No recruiter reviewed this decision.</p>':''}</article>`};
+ const total=typeof j.total_cost_usd==='number'?j.total_cost_usd.toFixed(4):j.total_cost_usd;
+ $('out').innerHTML='<div>'+res.map(card).join('')+'</div>'+
+  `<p class="meta">Run ${esc(j.run_id)} · ${esc(j.version)} · served by ${esc(r.headers.get('X-Served-By')||'app')} · ${esc(j.latency_ms??ms)} ms · total $${esc(total)}</p>
+  <details><summary>Show API response</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`;}
+
+$('f').addEventListener('submit',async e=>{e.preventDefault();const p=persona(),t=TENANT[p.tenant];
+ const nodes=[...$('cands').children];
+ const cands=nodes.map((c,i)=>({candidate_ext_id:'CAND-UI-'+i,full_name:c.querySelector('input').value,raw_resume_text:c.querySelector('textarea').value}));
+ const names=Object.fromEntries(cands.map((c,i)=>[c.candidate_ext_id,c.full_name||'Candidate '+(i+1)]));
+ if(!$('jd').value.trim()){$('status').textContent='Add a job description first.';$('jd').focus();return}
+ if(!cands.length||cands.some(c=>!c.raw_resume_text.trim())){$('status').textContent='Every candidate needs CV text.';return}
+ const body={tenant_id:p.tenant,tenant_mode:t.mode,caller_role:p.role,caller_client_pod_id:p.pod,requisition_code:'REQ-UI-'+Date.now(),
+  hcm_position_id:t.hcm?t.hcm.position:null,hcm_org_unit_id:t.hcm?t.hcm.org:null,jd_text:$('jd').value,candidates:cands};
+ $('go').disabled=true;$('status').textContent=`Screening ${cands.length} candidate${cands.length>1?'s':''}…`;const t0=performance.now();
+ try{const r=await fetch('/api/v1/ats/requisitions/ingest-evaluate',{method:'POST',headers:{'Content-Type':'application/json','X-Tenant-Id':p.tenant},body:JSON.stringify(body)});
+  const txt=await r.text();let j;try{j=JSON.parse(txt)}catch{j={raw:txt}}
+  if(!r.ok){$('status').textContent='Screening failed.';$('out').innerHTML=`<div class="err"><b>HTTP ${r.status}</b> from ${esc(r.headers.get('X-Served-By')||'the app')}: ${esc(j.detail||j.error||'see the response below')}</div><details open><summary>Show API response</summary><pre>${esc(JSON.stringify(j,null,2))}</pre></details>`;return}
+  render(j,r,Math.round(performance.now()-t0),names);$('status').textContent=`Screened ${cands.length} candidate${cands.length>1?'s':''}.`}
+ catch(err){$('status').textContent='Request failed: '+err}
+ finally{$('go').disabled=false}});
 }
 </script>
 </body>
