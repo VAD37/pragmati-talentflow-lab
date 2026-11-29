@@ -2,7 +2,7 @@ PY ?= python3
 STACK = $(PY) lab/stack
 REF ?=
 
-.PHONY: help up down status logs reset deploy test eval smoke redteam judge-deploy judge-rollback gameday check models v2 ollama
+.PHONY: help up down status logs reset deploy build test eval smoke redteam judge-deploy judge-rollback gameday check models v2 ollama
 
 help:            ## show this list
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/' | expand -t 18
@@ -22,6 +22,9 @@ reset:           ## wipe logs, routes, flags and the database (then run make up)
 
 deploy:          ## run YOUR pipeline: make deploy REF=<git-ref>
 	bash pipeline/deploy.sh $(REF)
+
+build:           ## build the app image like CI does (talentflow-app:latest)
+	docker build -f app/Dockerfile -t talentflow-app:latest .
 
 test:            ## unit and contract tests (needs make up)
 	$(PY) -m pytest -q tests
