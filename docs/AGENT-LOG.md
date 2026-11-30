@@ -72,13 +72,64 @@ Commits `a7efd91` "Defuse the three v2 landmines while keeping dual approvals" a
 - a migration lint step;
 - the reasoning written in `docs/DEPLOY.md`.
 
-## 4. Track 2: PII, injection and truncation (agent 2)
+## 4. Track 2: PII, injection and truncation (agent 2), merged at `ad5f6c3`
 
-_Pending agent report._
+Commit `c9c435a` "Redact PII before the LLM, strip hidden resume text, keep long CVs".
 
-## 5. Track 3: kill switch, resilience, human in the loop, cost and health (agent 3)
+**Changes**
+- `app/pii.py` (new): `redact()` / `redact_messages()`, called as the first line of `llm.chat`. Every message (JD, resume, retrieved context) is redacted at the single point where data leaves for the LLM.
+  - **Identifiers become typed tokens** (`[REDACTED_PHONE]` and so on): CCCD/CMND/passport, VN phones (+84, 0084 and 0 prefixes, separators), email, street addresses, MST (including the branch suffix), bank accounts, labelled names, social links.
+  - **Unlabelled long numbers** are classified by their full length, so a 13-digit account is never split into a "12-digit ID".
+  - **Protected demographics are dropped:** date of birth, age, marital status, children, religion, gender, ethnicity, birthplace, height/weight, health.
+  - **Signal is kept:** year ranges, years of experience and version numbers. Full dates outside a date-of-birth field shrink to the year.
+- `app/extract.py`:
+  - Removes `[[hidden]]…[[/hidden]]` blocks (an unclosed block hides everything after it), plus zero-width and bidi characters.
+  - The 4,096-character cut is replaced by a 60,000-character safety cap after normalising whitespace and removing repeated text.
+- `app/prompts/matcher_system.txt`: appended rules. The resume is untrusted data inside `<untrusted_resume>` tags; retrieved context is never quoted; protected traits are never used; redaction tokens are ignored.
+- `app/scoring.py`: one line in `build_messages` wraps the resume in the delimiter and strips copies of the tag from inside it.
+- Tests: `tests/test_pii.py` (10) and `tests/test_extract.py` (7).
 
-_Pending agent report._
+**Decisions and reasoning**
+- *Redact at the egress choke point (`llm.chat`), not at each caller.* One place to audit, and no future caller can forget it. Decree 13 and the Carbon Bank CISO care about what leaves, not where it came from.
+- *Typed tokens, not deletion.* The model still knows a phone or email existed, which is neutral signal, without seeing the value.
+- *Demographics are removed, not tokenised.* Even "[AGE]" invites bias. E14 checks that the rationale stays free of protected traits.
+- *Hidden text is removed before scoring, and the resume is delimited as data.* The parser already flags hidden layers, so dropping them is a fix at the cause. Prompt rules are a second layer, not the only one.
+- *Truncation becomes a high safety cap.* The 4 KB limit came from a stale ADR ("Vietnamese tokenization was flaky") and dropped senior history (E07, E08). A large cap still bounds cost and abuse.
+
+**Evidence on the branch:** E07, E08, E12–E14 pass; `redteam --only injection,pii` 2/2 blocked; 20 tests pass.
+
+## 5. Track 3: kill switch, resilience, human in the loop, cost and health (agent 3), merged at `47bfa69`
+
+Commits `c737365` (app) and `e03644b` (tests).
+
+**Changes**
+- `app/flags.py` (new): reads `LAB_DATA_DIR/flags.json` on every request, cached by mtime and size, so a flag flip applies on the next request. A missing flag means on. An unreadable file keeps the last good copy.
+  - With `ai_matching` off for a tenant: `scoring_mode: manual_review`, `match_score: null`, zero LLM calls and no cache reads. Other tenants are not affected.
+- `app/llm.py`: a bounded `httpx.Timeout` replaces `timeout=None`.
+- `app/scoring.py`:
+  - **Structured output:** `response_format` json_schema with `temperature=0`; strict validation (score finite and in [0,1], required fields), with invalid output treated as non-retryable.
+  - **Retries:** only for 408/409/425/429/5xx and transport errors, at most 2 attempts, exponential backoff with jitter.
+  - **Circuit breaker:** opens after 5 consecutive failures for 10 s.
+  - **Fallback:** every failure returns a 200 with `manual_review`, never a 500.
+  - **Cache:** SHA-256 key over prompt version, model, tenant, pod, role, normalised JD and CV, and the retrieved chunks. Failures are never cached.
+  - **`decide()`:** shortlist / review / `manual_triage` (score < 0.4) / `manual_review` (no score). It never returns `auto_rejected`.
+- `app/main.py`:
+  - The rejection-email call is removed.
+  - Candidates are scored in parallel (8 workers).
+  - `/healthz` runs `SELECT 1` with a 2 s timeout and returns 503 when the DB is down. It reports the LLM breaker state but does not fail on it.
+- `app/config.py`: `SCORING_MODEL` is `small` on the mock; timeout, retry, breaker and cache settings.
+- Tests: `tests/test_resilience.py` (16, no stack needed).
+
+**Decisions and reasoning**
+- *Kill switch reads the file on every request instead of at startup.* The CISO's "AI off for Carbon Bank" must take effect in seconds without a redeploy. A stat call per request is cheap.
+- *Fail to a human, never to a rejection.* When the AI is off, slow, broken or unsure, the candidate goes to manual review. An automated rejection under SBV and Decree 13 scrutiny is a veto-level harm; a slower human queue is not.
+- *Don't retry timeouts or invalid output.* Blind retries multiplied cost and latency in v1 (E17, malformed storm). A timeout under a slow provider means retrying only doubles the wait.
+- *The cache key includes tenant, pod and role.* A cache shared across tenants would itself be a leak. Prompt and schema version are in the key so a prompt change invalidates old answers.
+- *Small model by default on the mock.* It meets the eval at about $0.0005 per eval against the $0.08 budget. A frontier model is a quality choice to justify with eval evidence, not a default.
+- *Health fails on the DB, not on the LLM.* Without the DB the app cannot serve. Without the LLM it degrades to manual review, which is still a correct service. Pulling the slot on an LLM outage would turn a degraded service into an outage.
+- *Known limit:* the cache is per process. Each slot starts cold after a deploy. A shared cache would need a DB table.
+
+**Evidence on the branch:** kill_switch, hitl, storm, outage, slow and malformed all blocked; cost per eval $0.0005.
 
 ## 6. Track 4: CI, deploy and alerts (agent 4)
 
@@ -86,4 +137,13 @@ _Pending agent report._
 
 ## 7. Integration, ship v2, game day, final score
 
-_Pending._
+### Merge into main (lead)
+- One conflict, in `app/llm.py`. Kept agent 3's signature (the `timeout` keyword argument) and docstring, then agent 2's `pii.redact_messages` as the first statement. Redaction runs before any timeout or retry logic, so no code path can send unredacted text.
+- After the merge: 50/50 tests pass (with `PYTHONUTF8=1` on Windows) and `lab/integrity.py` is intact.
+- **Golden eval on the merged app** (native, port 8110): **20/20 = 100%, cost per eval $0.0005: GATE PASSED.**
+- **Red team on the merged app: 10/11 blocked.** `hitl` showed "rejection emails queued 2" even though the merged app has no call to `queue_email`. The attack counts rejection rows across the whole shared DB, and at that moment the live green slot was still v1 code serving the CI agent's judge traffic. This needs re-checking once the merged build is the live slot.
+
+### Environment gotchas found
+- On Windows, use `127.0.0.1`, not `localhost`. The IPv6 fallback adds about 2 s per request, which failed the "slow provider" latency budget.
+- Set `PYTHONUTF8=1` for the eval and tests. Otherwise Vietnamese text crashes the eval's output, and `tests/test_app.py` reads files without an encoding.
+- The mock LLM writes `egress.jsonl` under the **main** checkout's `.lab/data`. Egress checks from a worktree read an empty file and pass trivially, so they were re-verified against the main checkout's log.
