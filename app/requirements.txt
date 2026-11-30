@@ -1,4 +1,5 @@
-fastapi
-uvicorn
-httpx
-psycopg[binary]
+# Pinned to the same versions as lab/requirements.txt so CI, the image and the lab agree.
+fastapi==0.165.0
+uvicorn==0.54.0
+httpx==0.29.0
+psycopg[binary]==3.3.9

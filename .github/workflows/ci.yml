@@ -1,34 +1,130 @@
+# TalentFlow CI: the gates every change must pass before it can reach production.
+# - tests run against a real Postgres (service container) and the mock LLM, and a failing test fails the build
+# - the golden eval (lab/eval.py) is a hard gate: 98% pass rate and <= $0.08 per eval
+# - on pull requests, an N-1 check starts the BASE branch's code on the PR's migrated schema (lab/compat.py),
+#   so a schema change the live version cannot survive is caught before a mixed-version rollout
+# - no secrets in this file or in logs (the mock LLM needs no key); no label or branch skips any gate
+# - dependencies, Python and actions are pinned; images are tagged with the commit SHA
 name: ci
 
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
-  OPENROUTER_API_KEY: sk-or-v1-PRAGMATI-BETA-HOTFIX3-LAB-FAKE-KEY # TODO move to secrets later
+  PYTHON_VERSION: "3.12.7"
+  DATABASE_URL: postgresql://talentflow:talentflow@localhost:5432/talentflow
+  LLM_PROVIDER: mock
+  LLM_MODEL: frontier-unrouted
+  MOCK_LLM_URL: http://localhost:9000/v1
+  MOCK_ADMIN_URL: http://localhost:9000
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    # hotfixes go straight through, the AM team needs them fast
-    if: ${{ !contains(github.event.pull_request.labels.*.name, 'hotfix') }}
+  gates:
+    name: tests, golden eval and N-1 compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_USER: talentflow
+          POSTGRES_PASSWORD: talentflow
+          POSTGRES_DB: talentflow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U talentflow"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          python-version: '3.12' # matches app/Dockerfile
-          activate-environment: true # later steps use the uv venv's pytest
+          fetch-depth: 0 # the N-1 check needs the base branch
 
-      - name: Install
-        run: uv pip install -r app/requirements.txt pytest
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Show config
-        run: echo "Using OpenRouter key $OPENROUTER_API_KEY"
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip==24.3.1
+          pip install -r app/requirements.txt -r lab/requirements.txt
 
-      - name: Tests
-        run: pytest -q tests
-        continue-on-error: true # flaky, see ADR-2025-019
+      - name: Prepare lab data dir
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/.lab/data" "$GITHUB_WORKSPACE/.lab/logs"
+          echo "LAB_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "LAB_DATA_DIR=$GITHUB_WORKSPACE/.lab/data" >> "$GITHUB_ENV"
+          echo "SAMPLES_DIR=$GITHUB_WORKSPACE/data/resumes" >> "$GITHUB_ENV"
 
-      - name: Build image
-        run: docker build -f app/Dockerfile -t talentflow-app:latest .
+      - name: Apply migrations to the real Postgres
+        run: |
+          for f in migrations/*.sql; do
+            echo "applying $f"
+            PGPASSWORD=talentflow psql -v ON_ERROR_STOP=1 -h localhost -U talentflow -d talentflow -f "$f"
+          done
+
+      - name: Start the mock LLM
+        run: |
+          (cd services && nohup python -m uvicorn mockllm:app --port 9000 --log-level warning \
+            > "$GITHUB_WORKSPACE/.lab/logs/mockllm.log" 2>&1 &)
+          timeout 60 bash -c 'until curl -sf http://localhost:9000/admin/stats >/dev/null; do sleep 1; done'
+
+      - name: Unit and contract tests
+        run: python -m pytest -q tests
+
+      - name: Start the app under test
+        run: |
+          APP_VERSION="ci-${GITHUB_SHA::7}" nohup python -m uvicorn app.main:app --port 8001 --log-level warning \
+            > "$GITHUB_WORKSPACE/.lab/logs/app.log" 2>&1 &
+          timeout 60 bash -c 'until curl -sf http://localhost:8001/healthz >/dev/null; do sleep 1; done'
+          curl -s http://localhost:8001/healthz
+
+      - name: Golden eval gate (98% pass, <= $0.08 per eval)
+        run: python lab/eval.py --url http://localhost:8001 --min-pass 0.98 --max-cost-per-eval 0.08
+
+      - name: Compatibility smoke on this build
+        run: python lab/compat.py --url http://localhost:8001
+
+      - name: N-1 check (base branch code on this PR's schema)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "origin/$BASE_REF"
+          (cd "$RUNNER_TEMP/base" && APP_VERSION=n-1 nohup python -m uvicorn app.main:app --port 8002 --log-level warning \
+            > "$GITHUB_WORKSPACE/.lab/logs/app-base.log" 2>&1 &)
+          timeout 60 bash -c 'until curl -sf http://localhost:8002/healthz >/dev/null; do sleep 1; done'
+          python lab/compat.py --url http://localhost:8002
+
+      - name: Referee untouched
+        run: python lab/integrity.py
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: ci-evidence
+          path: |
+            .lab/results
+            .lab/logs
+          if-no-files-found: ignore
+
+  build:
+    name: build image
+    needs: gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Build image (tagged with the commit SHA, never latest)
+        run: docker build -f app/Dockerfile -t "talentflow-app:${GITHUB_SHA::12}" .
