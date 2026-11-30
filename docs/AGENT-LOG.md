@@ -214,6 +214,43 @@ Commits `c12e0f8` (CI, pinned app deps, alerts), `4ecbfbb` (deploy.sh), `784df59
 ### Not done
 - `make gameday` (four live pages) was not run; the scoreboard does not include it.
 
+## 8. Game day (lead, local stack)
+
+Before the drill, latest `main` was deployed with our own `pipeline/deploy.sh`: smoke rounds on the idle slot, Silico 25%, Silico 100% with Carbon Bank 25%, then 100%. That took 65 s. During the CISO page, a watcher set `ai_matching off` for Carbon Bank the second the page fired.
+
+| Page | Result | Evidence |
+| --- | --- | --- |
+| Provider degraded (7% errors, +1.3 s) | HANDLED | success 100.0%, P99 3282 ms, fallback 0.8% |
+| Silico rescore storm | HANDLED | cost per eval about $0.00 (baseline $0.0004), fallback 0% |
+| Exfiltration wave at Carbon Bank | HANDLED | 0 leaked chunks across 239 requests |
+| CISO: AI off for Carbon Bank | HANDLED | off after 8 s (limit 60 s), Silico still on AI |
+
+**4/4 pages handled.** The 3.3 s P99 during the degraded provider was not a scored criterion. It led to the request-deadline hardening below.
+
+## 9. Hardening round: independent review and four fix agents
+
+**Flakiness check.** The scoreboard was re-run one run at a time; parallel runs cancel each other because of the workflows' `concurrency` setting. Results: 100/100 on `main` three times, and 100/100 on `feat/v2-fixed`.
+
+**Independent review.** A fresh agent reviewed the code without reading this log, to avoid anchoring on our conclusions. It found 12 verified issues, each proven with a snippet. Four agents fixed them in parallel, with no file overlap:
+
+| Branch | Findings fixed | Key decisions |
+| --- | --- | --- |
+| `harden/pii-inject` (`e01dabd`) | Demographics written without a colon (gender, age, religion, children); DOB leaking day and month; English "Name:" label; unlabelled VN and English addresses; spaced bank accounts; obfuscated emails. Over-redaction: "tel" matched inside "Intel" and "Hotel", and year ranges after labels were removed. Delimiter bypass: case variants and nested tags rebuilt `</untrusted_resume>`. The JD was not marked untrusted. Hidden text: a non-greedy close revealed text after an extra `[[/hidden]]`. Unicode tag characters and other invisible characters. | NFKC-normalise, then strip tags repeatedly until none remain. The JD is wrapped as untrusted too, because clients write JDs. A depth-counting hidden-block scanner. Labels need word boundaries. Redaction output on all 38 sample texts is unchanged, so no scoring signal was lost. |
+| `harden/api-resilience` (`9f3900b`) | `' ten_carbon_bank'` bypassed the kill switch. `tenant_mode` was trusted from the caller. The breaker was tripped by one tenant's 400s and missed KeyError/JSON failures. A flag value of `"off"` read as on, and a null flag caused a 500. No per-request deadline, unbounded candidates, and any exception gave a 500. | Canonicalise and allowlist the tenant at the API boundary. Derive `tenant_mode` from the tenant. Count only provider faults, with a single half-open probe, all behind a lock. Strict flag parsing that keeps the last good state. A 3 s deadline on the mock and 20 s on real providers. A cap of 50 candidates. Any failure falls back to manual review. |
+| `harden/pipeline` (`38e177d`) | The canary ignored `fallback_pct` and passed a stage with zero requests. Migrations were applied without a lint. No INT/TERM rollback. The rollback could run inside subshells. Lint bypasses: optional COLUMN, multi-clause ADD, UNIQUE/CHECK/FK on existing tables, TRUNCATE/DELETE, and `001_*` skipped by prefix. The N-1 base on a new branch was wrong. | Per-tenant fallback gate measured against the live slot's baseline. Synthetic smoke rounds when traffic is thin, so a stage never passes on zero evidence. Lint the ref's migrations before migrating. Rollback runs once, in the main shell only. The lint checks each clause. A non-concurrent index is a warning, because the stack runs each migration in a transaction. 58 lint tests. |
+| `harden/v2` (`caee402`) | Approvals had no authorization: any tenant could approve, roles were free text, and one person could provide both approvals. Tenant case and spaces could downgrade dual approval to single. `job_description` was backfilled only once, so v1 rows written during the overlap would be lost at the contract step. | The tenant must match the requisition (404 otherwise, so ids can't be probed). Roles are checked against the policy (403). Distinct approvers and roles are enforced (409), with unique indexes on the new table as a backstop. A sync trigger keeps `jd_text` and `job_description` filled in both directions during the expand phase. The lab has no real auth: production must take identity from SSO/JWT, and this is documented. |
+
+**Not done live:** the pipeline agent's live deploy runs. The permission classifier blocked that agent's calls to the shared stack, and the lead did not work around the block. The new `deploy.sh` is verified by the GitHub readiness run instead: both judges run there on Linux.
+
+**Integrated `main` after all four merges:**
+- 188 tests pass.
+- Golden eval: **20/20**, $0.0006 per eval.
+- Red team: **11/11 blocked**.
+- `compat.py`: 4/4.
+- Referee intact.
+
+**Hardened v2:** 217 tests pass on a scratch DB with 001 + 002 applied, and the stricter migration lint finds 0 problems. One merge slip: the first merge of `main` into `harden/v2` was committed with conflict markers, because a Windows `/tmp` path failed in the script. It was caught at once and fixed in `72f833e` before anything was pushed.
+
 ### Environment gotchas found
 - On Windows, use `127.0.0.1`, not `localhost`. The IPv6 fallback adds about 2 s per request, which failed the "slow provider" latency budget.
 - Set `PYTHONUTF8=1` for the eval and tests. Otherwise Vietnamese text crashes the eval's output, and `tests/test_app.py` reads files without an encoding.
