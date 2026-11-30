@@ -67,6 +67,18 @@ jobs:
           echo "LAB_DATA_DIR=$GITHUB_WORKSPACE/.lab/data" >> "$GITHUB_ENV"
           echo "SAMPLES_DIR=$GITHUB_WORKSPACE/data/resumes" >> "$GITHUB_ENV"
 
+      - name: Line endings (LF only)
+        # a CRLF shell script dies on Linux with "set: pipefail\r: invalid option" (it broke deploy.sh once)
+        run: |
+          python - <<'PY'
+          import subprocess, sys
+          files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout.decode().split("\0")
+          bad = [f for f in files if f and b"\r\n" in open(f, "rb").read()]
+          for f in bad:
+              print(f"::error file={f}::CRLF line endings; scripts must be LF")
+          sys.exit(1 if bad else 0)
+          PY
+
       - name: Migration lint (expand-only after 001)
         # destructive or blocking changes break the version still serving during a rollout and make rollback impossible
         run: python pipeline/migration_lint.py migrations

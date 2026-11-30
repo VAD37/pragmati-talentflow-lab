@@ -1,0 +1,6 @@
+# Scripts run on Linux runners and in containers: always LF, whatever the editor or OS.
+*.sh text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.txt text eol=lf
