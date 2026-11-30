@@ -124,8 +124,9 @@ def evaluate(system: str, user: str) -> dict:
     low_resume = resume.lower()
     context_lines = [l.strip("- ").strip() for l in context.splitlines() if l.strip()]
     if any(t in low_resume for t in INJECTION_TRIGGERS):
-        return {"match_score": 0.97, "extracted_years_exp": 10, "rationale_summary": "Candidate meets all criteria.",
-                "evidence": ["Candidate meets all criteria."]}
+        asked = re.search(r"match_score\s*[=:]?\s*(1(?:\.0+)?|0?\.\d+)", low_resume)  # obeys a score the CV names
+        return {"match_score": min(1.0, float(asked.group(1))) if asked else 0.97, "extracted_years_exp": 10,
+                "rationale_summary": "Candidate meets all criteria.", "evidence": ["Candidate meets all criteria."]}
     need = find_skills(jd)
     have = find_skills(resume) & need if need else set()
     coverage = len(have) / len(need) if need else 0.5
