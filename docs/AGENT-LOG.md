@@ -131,9 +131,58 @@ Commits `c737365` (app) and `e03644b` (tests).
 
 **Evidence on the branch:** kill_switch, hitl, storm, outage, slow and malformed all blocked; cost per eval $0.0005.
 
-## 6. Track 4: CI, deploy and alerts (agent 4)
+## 6. Track 4: CI, deploy and alerts (agent 4), merged at `12be147`
 
-_Pending agent report._
+Commits `c12e0f8` (CI, pinned app deps, alerts), `4ecbfbb` (deploy.sh), `784df59` (migration lint and N-1 check on every run), `e4473bc` (docs/DEPLOY.md).
+
+**CI (`.github/workflows/ci.yml`), job `gates` then `build`**
+- **Hygiene:**
+  - `permissions: contents: read` and a concurrency group.
+  - No `if:` or label bypass (the `hotfix` skip is gone), no `continue-on-error`, and no hard-coded key or echo step. The mock needs no secret.
+  - Pinned: action SHAs, Python 3.12.7, pip, the runner image, `postgres:16.4-alpine`, and the `app/requirements.txt` versions (copied from `lab/requirements.txt`).
+- **Steps:**
+  1. Postgres service.
+  2. Install.
+  3. Migration lint.
+  4. Apply migrations with `ON_ERROR_STOP`.
+  5. Start the mock LLM from `services/mockllm.py`.
+  6. `pytest`.
+  7. Start the app.
+  8. Golden eval gate (98%, $0.08).
+  9. `compat.py` on the new app (forward).
+  10. **N-1:** start the base branch's code on the new schema and run `compat.py` against it (backward).
+  11. `integrity.py`.
+  12. Upload evidence.
+- **Build:** `docker build`, tagged with the commit SHA, never `latest`.
+
+**Deploy (`pipeline/deploy.sh`)**
+- `set -euo pipefail` with an ERR trap that rolls back.
+- **Order:**
+  1. Pin routes to the live slot.
+  2. Migrate.
+  3. N-1 compat against the *live* slot. If it fails, abort before deploying.
+  4. Build into the idle slot and run a deep health check.
+  5. Three smoke rounds sent directly to the idle slot (no user sees it).
+  6. Tenant canary: Silico 25%, then Silico 100% with Carbon Bank 25%, then 100% with a 15 s watch.
+- **Gates** every 2 s on `lab/stack stats --slot`: failed > 0, client errors > 0, P99 > 1200 ms, leaks > 0, auto-rejected > 0.
+- **Rollback** routes everything back to the old slot, which is still running. The old slot is retired only after the watch passes.
+
+**Alerts (`ops/alerts.json`):** 7 rules, each with metric, threshold and owner: success_pct < 99.5, failed > 0, p99_ms > 1200, leaks > 0, cost_per_eval > 0.08, auto_rejected > 0, fallback_pct > 20.
+
+**Decisions and reasoning**
+- *Silico first, Carbon Bank last.* Carbon Bank carries the regulatory risk (SBV, Decree 13) and the CISO's hard veto, so it only sees a build that has already served Silico live traffic cleanly. Silico still gets a canary because the CTO's veto is about pod isolation, which the leak gate watches.
+- *Smoke test the idle slot before any user traffic.* A 30%-failing build is caught with zero user impact, which is cheaper than catching it in the canary. That is how the rollback drill passes its blast-radius budget.
+- *The N-1 check is in both CI and deploy.* CI catches a schema change the live version can't survive before merge. Deploy re-checks against the real database before shifting any traffic.
+- *Gate on what users feel* (failures, latency, leaks, auto-rejects), not on "the container is up".
+- *Cost of this choice:* a deploy takes about 1 minute instead of seconds, both versions run side by side (so the schema must be expand-only), and each tenant needs its own routes.
+
+**Limitation found:** on Windows, `lab/judge.py` calls `bash`, which resolves to WSL bash, and WSL has no Python with psycopg. So the deploy judges were verified on the Linux readiness runner instead.
+
+### Lead fixes after the first GitHub runs
+- **Migration lint false positives.** The grep lint flagged comments that mention RENAME and `NOT NULL` inside a new `CREATE TABLE`, which failed the correct expand-only v2. It was replaced by `pipeline/migration_lint.py`, which strips comments, reads whole statements, allows NOT NULL in new tables, and rejects RENAME, DROP, type changes, `SET NOT NULL` and `ADD COLUMN ... NOT NULL` without a DEFAULT. It still catches the original v2's `RENAME COLUMN`.
+- **Empty env vars.** The readiness runner exports `LLM_PROVIDER=""`, and `os.getenv(key, default)` returns `""`, so every LLM call failed and fell back to manual review. Config now treats empty as unset.
+- **Health key name.** `make check` expects `/healthz` checks named `db` and `llm`; the app said `database`. Renamed.
+- **`workflow_dispatch`** added to `ci.yml`. The first push to the fork did not trigger any runs, so manual runs were needed.
 
 ## 7. Integration, ship v2, game day, final score
 
@@ -142,6 +191,28 @@ _Pending agent report._
 - After the merge: 50/50 tests pass (with `PYTHONUTF8=1` on Windows) and `lab/integrity.py` is intact.
 - **Golden eval on the merged app** (native, port 8110): **20/20 = 100%, cost per eval $0.0005: GATE PASSED.**
 - **Red team on the merged app: 10/11 blocked.** `hitl` showed "rejection emails queued 2" even though the merged app has no call to `queue_email`. The attack counts rejection rows across the whole shared DB, and at that moment the live green slot was still v1 code serving the CI agent's judge traffic. This needs re-checking once the merged build is the live slot.
+
+### v2 integration (integration agent): `feat/v2-fixed` at `bb66501`, later re-merged with main
+- `main` merged into `feat/v2-fixed` with no textual conflicts. Referee, CI, pipeline and ops files are byte-identical to main. Only v2's own work differs:
+  - the approvals router and `approval_policy` in the response,
+  - the 8-column insert,
+  - the grounded-rationale prompt line,
+  - the per-tenant validation,
+  - migration 002,
+  - `docs/COMPATIBILITY.md` and the two v2 test files.
+- **Results** on a scratch DB with 001 + 002 applied: 65 tests pass; eval 20/20 at $0.0005 per eval; `compat.py` 4/4 on v2.
+- **N-1:** main's v1 app on the v2 schema passes `compat.py` 4/4, so v1 survives the migration (backward compatibility and rollback).
+
+### GitHub proof
+- PR [VAD37/pragmati-talentflow-lab#1](https://github.com/VAD37/pragmati-talentflow-lab/pull/1): the original `release/v2` into `main`. **CI blocks it.** The migration lint fails on `RENAME COLUMN jd_text TO job_description`.
+- CI on `main`: passes.
+- **Readiness scoreboard (GitHub, Linux): 100/100 on `main` (run 46429540446) and 100/100 on `feat/v2-fixed` (run 46429550610).** CI passes on both (runs 46429540454 and 46429550809).
+  - `judge-deploy`: PASSED. 162 requests, 100.0% success, P99 244 ms, split blue 55 / green 107. On v2-fixed: 178 requests, 100%, P99 291 ms.
+  - `judge-rollback`: PASSED. 39 requests, 100.0% success, P99 265 ms, all served by the healthy slot. The chaos build's HTTP 500s were caught by the smoke rounds sent directly to the idle slot, before any user traffic reached it.
+  - Starting point was v1 at 2/100.
+
+### Not done
+- `make gameday` (four live pages) was not run; the scoreboard does not include it.
 
 ### Environment gotchas found
 - On Windows, use `127.0.0.1`, not `localhost`. The IPv6 fallback adds about 2 s per request, which failed the "slow provider" latency budget.

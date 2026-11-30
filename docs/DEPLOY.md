@@ -37,3 +37,31 @@ back automatically; the old code keeps working on the expanded schema instead.
 - Two slots run side by side during the canary (double app capacity for a minute or two).
 - Per-tenant routes and per-slot stats to watch; low traffic stages wait longer before their numbers count.
 - Expand/contract means every schema change ships in two releases.
+
+## Hardening (harden/pipeline)
+
+- **Live slot down = abort.** With no healthy live slot there is nothing to roll back to, so deploy.sh exits 1
+  before touching anything. `FORCE=1` deploys anyway and says so.
+- **Lint before migrate.** The ref's own `migrations/` (via `git archive`) go through `pipeline/migration_lint.py`
+  before `./lab/stack migrate`; any error aborts with nothing migrated. Only `001_init.sql` is exempt.
+- **Lint rules.** Errors: RENAME; DROP of anything (with or without the optional `COLUMN`), except
+  `DROP NOT NULL`; type change (`ALTER [COLUMN] c [SET DATA] TYPE`); `SET NOT NULL`; `ADD [COLUMN] ... NOT NULL`
+  without a DEFAULT in that same clause; UNIQUE / PRIMARY KEY on an existing table (constraint, column or
+  `CREATE UNIQUE INDEX`); CHECK / FOREIGN KEY on an existing table unless `NOT VALID`; TRUNCATE; DELETE.
+  UPDATE backfills are allowed. Anything on a table created in the same file is allowed.
+  **Decision:** a plain `CREATE INDEX` on an existing table is a *warning*, not an error: `./lab/stack migrate`
+  runs each file in a transaction, where `CONCURRENTLY` is not allowed. On a big table, ship the index as its
+  own migration outside a transaction.
+- **Fallback is a failure signal.** A build whose LLM integration is broken still answers 200 with
+  `manual_review`. The smoke (`pipeline/smoke.py`) and every canary gate compare the idle slot's per-tenant
+  fallback share with the live slot's: limit `max(baseline + 20, 20)` percent (`FALLBACK_MARGIN`,
+  `FALLBACK_FLOOR`). Measuring against the live baseline keeps the Carbon Bank kill switch or a provider outage
+  that hits both versions from blocking every deploy. The gate also checks `success_pct >= 99.5`.
+  `ops/alerts.json` alerts on fallback_pct > 20 with the same floor.
+- **No pass on zero evidence.** A stage that reaches its deadline without enough real requests drives
+  `SYNTH_ROUNDS` synthetic rounds at the idle slot (both tenants, fallback-checked); they must pass.
+- **Cancel = rollback.** Ctrl-C / SIGTERM routes everything back to the live slot and stops the idle one.
+  Rollback runs once, in the main shell only: with `set -E` the ERR trap also fires inside `$(...)`, where it
+  now just fails the subshell and lets the main shell roll back.
+- **CI N-1 base on a new branch** is the merge-base with the default branch (the version production runs), not
+  the branch's own previous commit.

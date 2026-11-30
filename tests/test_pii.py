@@ -67,3 +67,56 @@ def test_redact_messages_copies_and_keeps_headers():
     assert "me@x.vn" not in out[1]["content"]
     for header in ["JOB DESCRIPTION", "CANDIDATE RESUME", "RETRIEVED CONTEXT"]:
         assert header in out[1]["content"]
+
+
+def test_demographics_without_colon_dropped():
+    cases = {
+        "Giới tính Nữ, 35 tuổi, Phật giáo": ["Nữ", "35", "Phật giáo", "Giới tính"],
+        "Female, 35 years old, Buddhist, married with two kids": ["Female", "35", "Buddhist", "married", "two kids"],
+        "Age 35": ["35"],
+        "sinh năm 90": ["90", "sinh"],
+        "DOB 1990-05-03": ["1990", "05", "03"],
+    }
+    for text, leaks in cases.items():
+        out = pii.redact(text + " | 6 years Go")
+        assert all(leak not in out for leak in leaks), (text, out)
+        assert "6 years Go" in out, (text, out)
+
+
+def test_english_name_label():
+    out = pii.redact("Name: John Smith\nSenior Go engineer")
+    assert "John Smith" not in out and "[REDACTED_NAME]" in out and "Senior Go engineer" in out
+    assert pii.redact("Project name: Payments") == "Project name: Payments"
+
+
+def test_addresses_without_colon_or_admin_unit():
+    for text, leak in [("Địa chỉ thường trú tại 45 Lý Thường Kiệt, Hoàn Kiếm, Hà Nội", "Lý Thường Kiệt"),
+                       ("Sống tại 12 Lê Lợi Q1", "Lê Lợi"),
+                       ("221B Baker Street London", "Baker Street")]:
+        out = pii.redact(text)
+        assert leak not in out and "[REDACTED_ADDRESS]" in out, (text, out)
+
+
+def test_labelled_bank_account_with_spaced_groups_is_one_account():
+    out = pii.redact("TK Vietcombank: 0071 0001 23456")
+    assert out == "TK Vietcombank: [REDACTED_BANK_ACCOUNT]"
+
+
+def test_obfuscated_email():
+    for text in ["john(at)gmail(dot)com", "john [at] gmail [dot] com", "john at gmail dot com", "john＠gmail.com"]:
+        out = pii.redact(f"Contact {text} please")
+        assert "john" not in out and "[REDACTED_EMAIL]" in out, (text, out)
+    assert pii.redact("Worked at Acme.com, 7 years Python") == "Worked at Acme.com, 7 years Python"
+
+
+def test_employer_names_and_year_ranges_not_redacted():
+    for text in ["Intel 2019 - 2023 Senior Engineer", "Hotel 2015-2018", "Zalo 2019 - 2024 backend",
+                 "Techcombank 2019-2023 Data Engineer", "Mobile apps (Kotlin) 2018 - 2022",
+                 "5 Years Experience, Go, Kafka, Hà Nội", "2019 Joined FPT Software, Hanoi", "Led 12 Engineers in Q1 2024"]:
+        assert pii.redact(text) == text, (text, pii.redact(text))
+    assert "[REDACTED_PHONE]" in pii.redact("Zalo 0912 345 678")
+
+
+def test_system_prompt_survives_redaction():
+    from app import scoring
+    assert pii.redact(scoring.SYSTEM_PROMPT) == scoring.SYSTEM_PROMPT

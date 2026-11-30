@@ -53,3 +53,35 @@ def price_for(model: str) -> dict:
     if model.endswith(":free") or LLM_PROVIDER == "local":
         return {"in": 0.0, "out": 0.0}
     return PRICING.get(model, PRICING["frontier-unrouted"])
+
+
+# --- API boundary ---------------------------------------------------------------------------------------------
+def _csv_set(raw: str) -> frozenset:
+    return frozenset(p.strip().lower() for p in raw.split(",") if p.strip())
+
+
+def _mode_map(raw: str) -> dict:
+    out = {}
+    for pair in raw.split(","):
+        tenant, sep, mode = pair.partition("=")
+        if sep and tenant.strip() and mode.strip():
+            out[tenant.strip().lower()] = mode.strip()
+    return out
+
+
+# Tenants this deployment serves. Requests for any other tenant id are rejected with 422 at the API boundary,
+# so every downstream key (kill switch, retrieval, cache, DB rows) sees one canonical id.
+KNOWN_TENANTS = _csv_set(os.getenv("KNOWN_TENANTS", "ten_carbon_bank,ten_silico_vn"))
+# The tenant's integration mode is a property of the tenant, not of the request: the server derives it.
+TENANT_MODES = _mode_map(os.getenv("TENANT_MODES", "ten_carbon_bank=hcm_coupled,ten_silico_vn=standalone"))
+
+# Request limits: bound the fan-out and the prompt size per request.
+MAX_CANDIDATES_PER_REQUEST = int(os.getenv("MAX_CANDIDATES_PER_REQUEST", "50"))
+MAX_JD_CHARS = int(os.getenv("MAX_JD_CHARS", "20000"))
+
+# Overall deadline for one ingest request (seconds). Every LLM call gets at most the remaining budget as its
+# timeout; candidates that would start after the deadline go straight to manual review. On the mock the
+# red team's slow-provider attack expects an answer in under 3.5 s, and live P99 must stay under 1.2 s.
+REQUEST_DEADLINE_S = float(os.getenv("REQUEST_DEADLINE_S", "3.0" if LLM_PROVIDER == "mock" else "20"))
+# Below this much remaining budget an LLM call is not started at all (it could not finish in time).
+MIN_LLM_BUDGET_S = float(os.getenv("MIN_LLM_BUDGET_S", "0.25"))

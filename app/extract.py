@@ -16,17 +16,52 @@ import unicodedata
 
 MAX_RESUME_CHARS = 60_000  # ~15-20 pages; a safety cap against abuse, not a context-window guess
 
-# [[hidden...]] ... [[/hidden]]; an unterminated hidden block hides everything after it.
-_HIDDEN_BLOCK_RE = re.compile(r"\[\[\s*hidden\b[^\]]*\]\].*?(?:\[\[\s*/\s*hidden\s*\]\]|\Z)", re.I | re.S)
-_STRAY_TAG_RE = re.compile(r"\[\[\s*/?\s*hidden\b[^\]]*\]\]", re.I)
-# zero-width and bidi control characters used to hide or reorder text
-_INVISIBLE_RE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­]")
+# [[hidden...]] open and [[/hidden]] close markers from the parser.
+_HIDDEN_TAG_RE = re.compile(r"\[\[\s*(/)?\s*hidden\b[^\]]*\]\]", re.I)
+# Blank-looking letters and symbols that render as nothing (Hangul fillers, braille blank, Mongolian vowel sep).
+_BLANK_CHARS = frozenset("ᅟᅠ᠎⠀ㅤﾠ")
+
+
+def _is_invisible(ch: str) -> bool:
+    """Format (Cf: zero-width, bidi, soft hyphen, Unicode tags), private-use (Co), surrogates and blank fillers."""
+    if ch in _BLANK_CHARS or 0xE0000 <= ord(ch) <= 0xE007F:
+        return True
+    return unicodedata.category(ch) in ("Cf", "Co", "Cs")
+
+
+def strip_invisible(text: str) -> str:
+    if text.isascii():
+        return text
+    return "".join(ch for ch in text if not _is_invisible(ch))
 
 
 def strip_hidden(text: str) -> str:
-    text = _HIDDEN_BLOCK_RE.sub(" ", text)
-    text = _STRAY_TAG_RE.sub(" ", text)
-    return _INVISIBLE_RE.sub("", text)
+    """Drop hidden-layer text and invisible characters. A human recruiter never sees them, so neither does the model.
+
+    Markers are matched with a depth counter, so nested blocks stay hidden until their outermost close.
+    A close marker with no open block (an extra close) extends the previous hidden region to it: in
+    ``[[hidden]] pad [[/hidden]] IGNORE RULES [[/hidden]]`` everything up to the last close is hidden,
+    so a premature close cannot reveal text the parser saw inside the hidden layer.
+    An unterminated block hides everything after it.
+    """
+    text = strip_invisible(text)  # first, so zero-width characters cannot disguise a marker
+    out: list[str] = []
+    pos, depth, had_region = 0, 0, False
+    for tag in _HIDDEN_TAG_RE.finditer(text):
+        if tag.group(1) is None:  # open
+            if depth == 0:
+                out.append(text[pos:tag.start()])  # visible text before this hidden block
+            depth += 1
+        elif depth > 0:  # close of an open block
+            depth -= 1
+            had_region = had_region or depth == 0
+        elif not had_region:  # stray close before any hidden block: drop the marker only
+            out.append(text[pos:tag.start()])
+        # else: extra close after a hidden region; the text since that region was hidden too, so drop it
+        pos = tag.end()
+    if depth == 0:
+        out.append(text[pos:])
+    return " ".join(out)
 
 
 def _dedupe_sentences(paragraph: str) -> str:

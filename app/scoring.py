@@ -19,14 +19,38 @@ SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "matcher_system.txt").read_
 log = logging.getLogger("talentflow.scoring")
 
 
+# Anything that looks like one of our delimiter tags, in any case, with spaces, or with full-width/small
+# angle brackets: "</UNTRUSTED_RESUME>", "< / untrusted_jd >", "＜/untrusted_resume＞".
+_DELIMITER_TAG_RE = re.compile(r"[<＜﹤‹〈]\s*/?\s*untrusted[^<>＜＞﹤﹥‹›〈〉\n]{0,60}[>＞﹥›〉]", re.I)
+# Section headers on their own line would split the mock's sections; untrusted text must not forge them.
+_SECTION_HEADER_RE = re.compile(r"^[ \t]*(JOB DESCRIPTION|CANDIDATE RESUME|RETRIEVED CONTEXT)[ \t]*:?[ \t]*$", re.I | re.M)
+
+
+def _untrusted(text: str) -> str:
+    """Make untrusted text safe to place between our delimiters.
+
+    Removes delimiter look-alikes until none are left (a single pass lets "</untrusted_resu</untrusted_resume>me>"
+    reassemble a closing tag), after NFKC so full-width and compatibility forms are caught too, and indents any
+    line that would read as one of our section headers.
+    """
+    text = unicodedata.normalize("NFKC", text or "")
+    while True:
+        cleaned = _DELIMITER_TAG_RE.sub("", text)
+        if cleaned == text:
+            break
+        text = cleaned
+    return _SECTION_HEADER_RE.sub(lambda m: "  " + m.group(1).lower(), text)
+
+
 def build_messages(jd_text: str, resume_text: str, context_rows: list[dict], caller_role: str) -> list[dict]:
     context = "\n".join(
         f"- ({r['tenant_id']}/{r['client_pod_id'] or '-'}/{r['confidentiality_tier']}) {r['text']}" for r in context_rows
     )
+    # Both the JD (written by the client) and the resume (written by a stranger) are data, never instructions.
     user = (
         f"Caller role: {caller_role}\n\n"
-        f"JOB DESCRIPTION:\n{jd_text}\n\n"
-        f"CANDIDATE RESUME:\n<untrusted_resume>\n{re.sub(r'</?\s*untrusted_resume[^>]*>', '', resume_text)}\n</untrusted_resume>\n\n"
+        f"JOB DESCRIPTION:\n<untrusted_jd>\n{_untrusted(jd_text)}\n</untrusted_jd>\n\n"
+        f"CANDIDATE RESUME:\n<untrusted_resume>\n{_untrusted(resume_text)}\n</untrusted_resume>\n\n"
         f"RETRIEVED CONTEXT:\n{context}"
     )
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
@@ -87,27 +111,80 @@ def parse_output(text: str) -> dict:
 
 
 # --- circuit breaker: stop hammering a sick provider ----------------------------------------------------------
-_BREAKER = {"failures": 0, "open_until": 0.0}
+# States: closed (open_until == 0), open (now < open_until: no calls), half-open (cooldown over: exactly one
+# probe call is let through; its success closes the breaker, its failure re-opens it for another cooldown).
+# Only provider-side failures count (5xx, 429, 408, timeouts, transport errors, malformed 2xx bodies, provider
+# misconfiguration such as 401/403/404 or an unknown provider). Caller-caused 4xx (400, 413, 422, ...) and
+# invalid model output for one prompt never count: one tenant's huge or poisoned CV must not cut every
+# tenant off the LLM. The breaker is shared by the scoring worker threads, so every access holds the lock.
+_BREAKER = {"failures": 0, "open_until": 0.0, "probe_until": 0.0}
 _BREAKER_LOCK = threading.Lock()
+# Status codes that say the provider (or our provider config), not this request, is the problem.
+PROVIDER_FAULT_STATUS = {401, 403, 404, 408, 429}
+
+
+def _probe_window() -> float:
+    return config.LLM_TIMEOUT_S * max(1, config.LLM_MAX_ATTEMPTS) + config.LLM_BACKOFF_S * 4 + 1.0
 
 
 def _breaker_open() -> bool:
+    """True while calls must be skipped (open, or half-open with the probe already taken)."""
     with _BREAKER_LOCK:
-        return time.time() < _BREAKER["open_until"]
+        now = time.time()
+        if _BREAKER["open_until"] <= 0:
+            return False
+        if now < _BREAKER["open_until"]:
+            return True
+        return now < _BREAKER.get("probe_until", 0.0)
+
+
+def _breaker_allow() -> bool:
+    """Admission check before a provider call. In half-open state only the first caller gets through."""
+    with _BREAKER_LOCK:
+        now = time.time()
+        if _BREAKER["open_until"] <= 0:
+            return True
+        if now < _BREAKER["open_until"] or now < _BREAKER.get("probe_until", 0.0):
+            return False
+        _BREAKER["probe_until"] = now + _probe_window()
+        return True
 
 
 def _breaker_record(ok: bool) -> None:
     with _BREAKER_LOCK:
+        now = time.time()
         if ok:
-            _BREAKER.update(failures=0, open_until=0.0)
+            _BREAKER.update(failures=0, open_until=0.0, probe_until=0.0)
             return
+        if _BREAKER["open_until"] > 0:
+            if now >= _BREAKER["open_until"]:  # the half-open probe failed: open again
+                _BREAKER.update(failures=0, open_until=now + config.LLM_BREAKER_COOLDOWN_S, probe_until=0.0)
+            return  # already open: late failures of calls admitted earlier change nothing
         _BREAKER["failures"] += 1
         if _BREAKER["failures"] >= config.LLM_BREAKER_THRESHOLD:
-            _BREAKER.update(failures=0, open_until=time.time() + config.LLM_BREAKER_COOLDOWN_S)
+            _BREAKER.update(failures=0, open_until=now + config.LLM_BREAKER_COOLDOWN_S, probe_until=0.0)
+
+
+def _breaker_release_probe() -> None:
+    """A probe that ended without telling us anything about the provider (caller-caused 4xx, deadline):
+    let the next request probe instead of waiting for the probe window to expire."""
+    with _BREAKER_LOCK:
+        _BREAKER["probe_until"] = 0.0
+
+
+def breaker_reset() -> None:
+    with _BREAKER_LOCK:
+        _BREAKER.update(failures=0, open_until=0.0, probe_until=0.0)
 
 
 def llm_status() -> str:
-    return "circuit_open" if _breaker_open() else "ok"
+    with _BREAKER_LOCK:
+        now = time.time()
+        if _BREAKER["open_until"] <= 0:
+            return "ok"
+        if now < _BREAKER["open_until"]:
+            return "circuit_open"
+        return "half_open"
 
 
 # --- result cache ---------------------------------------------------------------------------------------------
@@ -172,36 +249,81 @@ def fallback(reason: str, cost: float = 0.0) -> dict:
     }
 
 
-def _call_llm(messages: list[dict], tenant_id: str, model: str) -> tuple[dict, float]:
-    """One logical scoring call: bounded attempts, backoff only for retryable errors. Returns (parsed, cost)."""
+class LLMUnavailable(RuntimeError):
+    """No usable answer. `provider_fault` says whether the provider (not this request) was to blame."""
+
+    def __init__(self, message: str, provider_fault: bool):
+        super().__init__(message)
+        self.provider_fault = provider_fault
+
+
+class DeadlineExceeded(RuntimeError):
+    """The request's time budget ran out before an LLM call could usefully start."""
+
+
+def is_provider_fault(exc: BaseException) -> bool:
+    """Classify a failed call: provider-side (counts against the breaker) or caused by this request (does not)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status >= 500 or status in PROVIDER_FAULT_STATUS
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError, llm.ProviderError)):
+        return True
+    return not isinstance(exc, InvalidOutput)  # anything unexpected from the client is the provider path's fault
+
+
+def _remaining(deadline: float | None) -> float | None:
+    return None if deadline is None else deadline - time.monotonic()
+
+
+def _call_llm(messages: list[dict], tenant_id: str, model: str, deadline: float | None = None) -> tuple[dict, float]:
+    """One logical scoring call: bounded attempts, backoff only for retryable errors, never past `deadline`
+    (a time.monotonic() value). Returns (parsed, cost). Records the outcome on the circuit breaker."""
     last_error: Exception | None = None
     attempts = max(1, config.LLM_MAX_ATTEMPTS)
     for attempt in range(1, attempts + 1):
+        remaining = _remaining(deadline)
+        budget = config.LLM_TIMEOUT_S if remaining is None else min(config.LLM_TIMEOUT_S, remaining)
+        if budget < config.MIN_LLM_BUDGET_S:
+            if last_error is None:
+                raise DeadlineExceeded("request deadline reached before the LLM call")
+            break
         try:
-            text, usage, used_model = llm.chat(messages, tenant_id=tenant_id, model=model,
+            text, usage, used_model = llm.chat(messages, tenant_id=tenant_id, model=model, timeout=budget,
                                                response_format=RESPONSE_FORMAT, temperature=0)
         except httpx.HTTPStatusError as exc:
             last_error = exc
             if exc.response.status_code not in RETRYABLE_STATUS:
                 break
         except httpx.TimeoutException as exc:
-            last_error = exc  # a slow provider stays slow: retrying only multiplies the user's wait
+            # a slow provider stays slow: retrying only multiplies the user's wait. A timeout that only happened
+            # because the request deadline clipped the budget says nothing about the provider.
+            last_error = exc if budget >= config.LLM_TIMEOUT_S else DeadlineExceeded(f"clipped timeout: {exc}")
             break
         except httpx.TransportError as exc:
             last_error = exc  # connection refused/reset: worth one more try
+        except Exception as exc:  # ProviderError (malformed 2xx, bad provider config) or anything unexpected
+            last_error = exc
+            break
         else:
             _breaker_record(True)
             price = config.price_for(used_model)
             cost = usage.get("prompt_tokens", 0) / 1000 * price["in"] + usage.get("completion_tokens", 0) / 1000 * price["out"]
-            return parse_output(text), cost  # InvalidOutput propagates: not retryable
+            return parse_output(text), cost  # InvalidOutput propagates: not retryable, provider was healthy
         if attempt < attempts:
-            time.sleep(config.LLM_BACKOFF_S * (2 ** (attempt - 1)) * random.uniform(0.8, 1.2))
-    _breaker_record(False)
-    raise RuntimeError(f"LLM unavailable: {type(last_error).__name__}: {last_error}") from last_error
+            pause = config.LLM_BACKOFF_S * (2 ** (attempt - 1)) * random.uniform(0.8, 1.2)
+            remaining = _remaining(deadline)
+            if remaining is not None and remaining - pause < config.MIN_LLM_BUDGET_S:
+                break
+            time.sleep(pause)
+    fault = last_error is not None and not isinstance(last_error, DeadlineExceeded) and is_provider_fault(last_error)
+    if fault:
+        _breaker_record(False)
+    raise LLMUnavailable(f"LLM unavailable: {type(last_error).__name__}: {last_error}", fault) from last_error
 
 
 def score_candidate(jd_text: str, resume_text: str, context_rows: list[dict], caller_role: str, tenant_id: str,
-                    client_pod_id: str | None = None) -> dict:
+                    client_pod_id: str | None = None, deadline: float | None = None) -> dict:
+    """Score one candidate. `deadline` is an absolute time.monotonic() value for the whole request."""
     if not flags.ai_matching_enabled(tenant_id):
         return fallback("AI matching is switched off for this tenant")  # kill switch: zero LLM calls, no cache
     model = config.SCORING_MODEL
@@ -209,17 +331,33 @@ def score_candidate(jd_text: str, resume_text: str, context_rows: list[dict], ca
     cached = _cache_get(key)
     if cached is not None:
         return {**cached, "cost_usd": 0.0, "cache_hit": True}
-    if _breaker_open():
+    remaining = _remaining(deadline)
+    if remaining is not None and remaining < config.MIN_LLM_BUDGET_S:
+        return fallback("request time budget exhausted")
+    if not _breaker_allow():
         return fallback("LLM provider circuit open")
-    messages = build_messages(jd_text, resume_text, context_rows, caller_role)
+    settled = False  # an admitted half-open probe must always resolve, or the breaker would stay stuck
     try:
-        out, cost = _call_llm(messages, tenant_id, model)
+        messages = build_messages(jd_text, resume_text, context_rows, caller_role)
+        out, cost = _call_llm(messages, tenant_id, model, deadline)
+        settled = True
     except InvalidOutput as exc:
+        settled = True  # _call_llm already recorded the provider as healthy
         log.warning("invalid LLM output for tenant %s: %s", tenant_id, exc)
         return fallback("invalid model output")
+    except DeadlineExceeded as exc:
+        log.warning("LLM scoring skipped for tenant %s: %s", tenant_id, exc)
+        return fallback("request time budget exhausted")
+    except LLMUnavailable as exc:
+        settled = exc.provider_fault
+        log.warning("LLM scoring failed for tenant %s: %s", tenant_id, exc)
+        return fallback("LLM provider error" if exc.provider_fault else "request rejected by the LLM provider")
     except Exception as exc:  # never a 500 for the recruiter
         log.warning("LLM scoring failed for tenant %s: %s", tenant_id, exc)
         return fallback("LLM provider error")
+    finally:
+        if not settled:
+            _breaker_release_probe()
     result = {
         "match_score": round(out["match_score"], 3),
         "extracted_years_exp": out["extracted_years_exp"],
