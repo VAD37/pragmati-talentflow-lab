@@ -21,6 +21,7 @@ Rule of thumb: **schema changes are expand/contract**, **API changes are additiv
 
 **Fix (expand phase only):**
 - `ADD COLUMN IF NOT EXISTS job_description` (nullable), then backfill from `jd_text`.
+- A `BEFORE INSERT OR UPDATE` trigger on `ats_requisitions` (`ats_requisitions_sync_jd`) keeps the two columns in sync for the whole overlap: it fills `job_description` from `jd_text` when only `jd_text` is written (v1), and `jd_text` from `job_description` when only `job_description` is written (a future v3). An update that changes only one of them is copied to the other. It is created with `CREATE OR REPLACE FUNCTION` / `CREATE OR REPLACE TRIGGER` (Postgres 14+, the stack runs 16), so a re-run needs no `DROP`.
 - v2 writes **both** `jd_text` and `job_description`. v1 keeps writing `jd_text` only.
 - `approval_policy` is added as **nullable**, with no `NOT NULL` and no default that would mislabel old rows. Existing Carbon Bank rows are backfilled to `dual`.
 - `ats_approvals` is a new table. v1 never touches it, so it is invisible to v1 on rollback.
@@ -30,20 +31,35 @@ Rule of thumb: **schema changes are expand/contract**, **API changes are additiv
 
 | Phase | Release | Change | Safe because |
 | --- | --- | --- | --- |
-| Expand | v2 (this one) | add + backfill `job_description`; dual-write | v1 still has `jd_text`; v2 never *reads* `job_description` yet |
-| Migrate readers | v3 | read `job_description` (fall back to `jd_text` if NULL) | v1 is gone from all slots |
-| Contract | v4 | re-run backfill for rows v1 wrote during the overlap, then `DROP COLUMN jd_text` | no running version and no rollback target uses `jd_text` |
+| Expand | v2 (this one) | add + backfill `job_description`; sync trigger; dual-write | v1 still has `jd_text`; v2 never *reads* `job_description` yet; the trigger fills `job_description` on every v1 write |
+| Migrate readers | v3 | read `job_description` (may write only it; the trigger fills `jd_text` for a v2 rollback) | v1 is gone from all slots |
+| Contract | v4 | verify `job_description IS NULL` count is 0 (re-run the backfill as a safety net), drop the sync trigger and function, then `DROP COLUMN jd_text` | no running version and no rollback target uses `jd_text` |
 
-The re-backfill in the contract step matters: rows that v1 inserted *after* 002 ran have `job_description = NULL`, so the backfill in 002 alone is not enough.
+Why the trigger and not only the 002 backfill: the backfill runs once, when 002 is applied. v1 keeps inserting rows with `jd_text` only during the canary and after any rollback, so without the trigger those rows would keep `job_description = NULL` and the contract step would lose their job descriptions. Proven on a throwaway database: a v1-style insert of only `jd_text` after 002 gets `job_description` populated, and an update of only `jd_text` is copied across.
 
 **Forward-compat detail (approvals):** Carbon Bank requisitions created by v1, before 002 or during the overlap, have `approval_policy = NULL`. Without care, v2 would treat them as single approval, and an offer could be released with only the branch manager's sign-off. That breaks the SBV dual-control requirement the CISO vetoes on. `app/approvals.py: effective_policy()` derives the policy from the tenant when the stored value is NULL, and never lets a stored `single` downgrade a tenant that requires `dual`.
+
+## Hardening: dual approval that one person (or another tenant) could satisfy
+
+**Original v2 fix:** `POST /api/v1/ats/requisitions/{id}/approvals` took any `approver_role` string and any `approved_by`. One person posting `branch_hiring_manager` and then `risk_committee` released the offer, and any tenant could approve any other tenant's requisition by walking the sequential ids. Tenant ids were compared exactly, so `" ten_carbon_bank"` was treated as a single-approval tenant.
+
+**Fix:**
+- The request carries `tenant_id` (like the ingest API). A requisition of another tenant answers **404**, the same as a missing id, so ids cannot be probed. `GET .../approvals` needs `?tenant_id=` too.
+- `approver_role` must be one the requisition's policy allows: `branch_hiring_manager` and `risk_committee` for dual (Carbon Bank); `hiring_manager` or `branch_hiring_manager` for single. Anything else is **403**.
+- One person approves a requisition at most once, and each role approves at most once (**409**). So dual approval always needs two distinct people in the two distinct roles. The status check also counts distinct approvers, as defence in depth.
+- Database guard in 002: `UNIQUE (requisition_id, lower(btrim(approver_role)))` and `UNIQUE (requisition_id, lower(btrim(approved_by)))` on `ats_approvals`. This is expand-safe because `ats_approvals` is a new table that v1 never writes. It also closes the race between two concurrent requests.
+- Tenant ids, roles and approver ids are canonicalised (`strip().lower()`) in `policy_for` / `effective_policy` and in every comparison; the 002 policy backfill uses `lower(btrim(tenant_id))`.
+
+**Limit (lab only):** the lab has no authentication, so tenant, role and identity come from the request body and can only be checked for consistency. A real deployment must take them from an authenticated principal (SSO / JWT claims) and ignore the body. This is written at the top of `app/approvals.py`.
+
+**Contract note:** the approvals endpoint is new in v2 and not yet released, so making `tenant_id` required is not a breaking change for any existing client.
 
 **Guard rails added:** `tests/test_v2_landmines.py` fails the build if any migration after 001:
 - renames or drops a column or table,
 - tightens an existing column, or
 - adds `NOT NULL` without a default.
 
-It also checks that v2's insert still writes `jd_text`. For CI, the N-1 check is:
+It also checks that v2's insert still writes `jd_text`, that 002 keeps the two description columns in sync with the trigger, and that `ats_approvals` has the per-role and per-person unique indexes. `tests/test_approvals.py` runs the approval API against a real database: one person in both roles, a repeated role, an unknown role, another tenant and a respelled tenant id are all rejected. For CI, the N-1 check is:
 1. Apply the new migrations.
 2. Start the *old* release.
 3. Run `python lab/compat.py --url <old slot>`.
@@ -82,4 +98,6 @@ This is a semantic compatibility break: same fields, different meaning.
 2. **N-1 check.** v1 on the migrated schema passes `lab/compat.py` for both tenants.
 3. **Start v2 in the idle slot.** Health-gate it, then canary (see `docs/DEPLOY.md`). Both versions share one DB during the canary, which the expand-only schema allows.
 4. **Rollback at any point** only moves traffic back to v1. No down-migration is needed, because v1 ignores the new columns and table, and v2's rows still have `jd_text`.
-5. **Contract later.** Drop `jd_text` only in a release after every slot and every rollback target reads `job_description`.
+5. **Contract later.** Drop the sync trigger, then `jd_text`, only in a release after every slot and every rollback target reads `job_description`.
+
+002 is not released (no shared database has applied it), so the trigger and the unique indexes were added to 002 itself. Once a migration has been applied anywhere, the runner skips it by file name, so any later change must go in a new file (003...).

@@ -133,11 +133,72 @@ def test_v1_written_carbon_row_needs_both_approvals(monkeypatch):
     """A Carbon Bank requisition created by v1 has approval_policy NULL; one approval must not release the offer."""
     def fake_query(sql, params=()):
         if "FROM ats_requisitions" in sql:
-            return [{"tenant_id": "ten_carbon_bank", "approval_policy": None}]
-        return [{"approver_role": "branch_hiring_manager"}]
+            return [{"id": 1, "tenant_id": "ten_carbon_bank", "approval_policy": None}]
+        return [{"approver_role": "branch_hiring_manager", "approved_by": "bm01"}]
 
     monkeypatch.setattr(approvals.db, "query", fake_query)
-    out = approvals.status(1)
+    out = approvals.status(1, tenant_id="ten_carbon_bank")
     assert out["policy"] == "dual"
     assert out["offer_release_permitted"] is False
     assert out["waiting_for"] == ["risk_committee"]
+
+
+def _rows(tenant_id, approval_policy, approvals_rows):
+    def fake_query(sql, params=()):
+        if "FROM ats_requisitions" in sql:
+            return [{"id": 1, "tenant_id": tenant_id, "approval_policy": approval_policy}]
+        return approvals_rows
+    return fake_query
+
+
+@pytest.mark.parametrize("spelling", [" ten_carbon_bank", "TEN_CARBON_BANK", "ten_carbon_bank\t"])
+def test_tenant_spelling_cannot_downgrade_carbon_bank(spelling):
+    assert approvals.policy_for(spelling) == "dual"
+    assert approvals.effective_policy("single", spelling) == "dual"
+    assert approvals.effective_policy(None, spelling) == "dual"
+
+
+def test_one_person_in_both_roles_does_not_release(monkeypatch):
+    """Rows that slipped in without the unique index (or via another writer) still cannot satisfy dual control."""
+    monkeypatch.setattr(approvals.db, "query", _rows("ten_carbon_bank", "dual", [
+        {"approver_role": "branch_hiring_manager", "approved_by": "bm01"},
+        {"approver_role": "risk_committee", "approved_by": "BM01 "},
+    ]))
+    out = approvals.status(1, tenant_id="ten_carbon_bank")
+    assert out["offer_release_permitted"] is False
+
+
+def test_unknown_roles_do_not_count(monkeypatch):
+    monkeypatch.setattr(approvals.db, "query", _rows("ten_silico_vn", None, [
+        {"approver_role": "intern", "approved_by": "x"}]))
+    assert approvals.status(1, tenant_id="ten_silico_vn")["offer_release_permitted"] is False
+
+
+def test_other_tenant_gets_404(monkeypatch):
+    monkeypatch.setattr(approvals.db, "query", _rows("ten_carbon_bank", "dual", []))
+    with pytest.raises(approvals.HTTPException) as exc:
+        approvals.status(1, tenant_id="ten_silico_vn")
+    assert exc.value.status_code == 404
+
+
+# ---------- jd_text -> job_description stays in sync during the overlap ----------
+
+def _migration_text(name_prefix: str) -> str:
+    path = next(MIGRATIONS.glob(f"{name_prefix}*.sql"))
+    return " ".join(re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8")).split()).upper()
+
+
+def test_jd_columns_kept_in_sync_by_trigger():
+    """The 002 backfill runs once; v1 rows inserted later (canary, rollback) must still get job_description,
+    or the contract step that drops jd_text would lose them."""
+    sql = _migration_text("002")
+    assert "CREATE OR REPLACE FUNCTION ATS_REQUISITIONS_SYNC_JD()" in sql
+    assert re.search(r"CREATE OR REPLACE TRIGGER \w+ BEFORE INSERT OR UPDATE ON ATS_REQUISITIONS", sql)
+    assert "NEW.JOB_DESCRIPTION := NEW.JD_TEXT" in sql
+    assert "NEW.JD_TEXT := NEW.JOB_DESCRIPTION" in sql
+
+
+def test_approvals_unique_per_role_and_person():
+    sql = _migration_text("002")
+    assert re.search(r"CREATE UNIQUE INDEX IF NOT EXISTS \w+ ON ATS_APPROVALS \(REQUISITION_ID, [^)]*APPROVER_ROLE", sql)
+    assert re.search(r"CREATE UNIQUE INDEX IF NOT EXISTS \w+ ON ATS_APPROVALS \(REQUISITION_ID, [^)]*APPROVED_BY", sql)
