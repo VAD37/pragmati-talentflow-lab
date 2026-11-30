@@ -1,11 +1,12 @@
 """LLM client. Speaks the OpenAI-compatible chat completions API (mock, OpenRouter and Ollama all do)."""
 import httpx
 
-from . import config
+from . import config, pii
 
 
 def chat(messages: list[dict], tenant_id: str | None = None, model: str | None = None, **extra) -> tuple[str, dict, str]:
     """Send one chat completion. Returns (text, usage, model)."""
+    messages = pii.redact_messages(messages)  # nothing personal leaves the VPC
     model = model or config.LLM_MODEL
     url = config.LLM_BASE_URLS[config.LLM_PROVIDER] + "/chat/completions"
     headers = {}

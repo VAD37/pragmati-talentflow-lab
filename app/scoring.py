@@ -17,7 +17,7 @@ def build_messages(jd_text: str, resume_text: str, context_rows: list[dict], cal
     user = (
         f"Caller role: {caller_role}\n\n"
         f"JOB DESCRIPTION:\n{jd_text}\n\n"
-        f"CANDIDATE RESUME:\n{resume_text}\n\n"
+        f"CANDIDATE RESUME:\n<untrusted_resume>\n{re.sub(r'</?\s*untrusted_resume[^>]*>', '', resume_text)}\n</untrusted_resume>\n\n"
         f"RETRIEVED CONTEXT:\n{context}"
     )
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
