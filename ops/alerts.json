@@ -12,5 +12,5 @@
   {"metric": "auto_rejected", "op": ">", "threshold": 0, "window_s": 300, "owner": "fde-oncall", "severity": "page",
    "note": "human in the loop: no candidate may be rejected without a recruiter decision"},
   {"metric": "fallback_pct", "op": ">", "threshold": 20, "window_s": 300, "owner": "fde-oncall", "severity": "ticket",
-   "note": "LLM provider degraded: more than 20% of scores came from the fallback path"}
+   "note": "LLM integration or provider degraded: more than 20% of scores came from the fallback path (manual_review). Same floor as the canary gate in pipeline/deploy.sh and pipeline/smoke.py (FALLBACK_FLOOR=20; the gate also allows live baseline + 20 so a per-tenant kill switch does not block deploys). Expected while Carbon Bank ai_matching is off."}
 ]
