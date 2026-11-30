@@ -251,6 +251,23 @@ Before the drill, latest `main` was deployed with our own `pipeline/deploy.sh`: 
 
 **Hardened v2:** 217 tests pass on a scratch DB with 001 + 002 applied, and the stricter migration lint finds 0 problems. One merge slip: the first merge of `main` into `harden/v2` was committed with conflict markers, because a Windows `/tmp` path failed in the script. It was caught at once and fixed in `72f833e` before anything was pushed.
 
+**Regression caught by the scoreboard, then fixed.** The first push of the hardened code scored **98/100**: `judge-deploy` failed with "deploy.sh exit 2". The cause was CRLF line endings in `pipeline/deploy.sh`, `pipeline/smoke.py`, the matcher prompt and `ops/alerts.json`. They were written by a Windows editor in the pipeline agent's worktree, and on Linux `set -euo pipefail\r` is an invalid option. The fix (commit after `72f833e`):
+- convert the files to LF;
+- add `.gitattributes` (eol=lf for `*.sh`, `*.py`, `*.sql`, `*.yml`, `*.txt`);
+- add a CI step **"Line endings (LF only)"** that fails on any tracked file containing CRLF (a byte check in Python; the grep version gave false positives under Git Bash);
+- re-run the scorecard's `lint_ci`: still 7/7.
+
+**Final GitHub results after hardening:**
+
+| Branch | CI | Readiness | judge-deploy | judge-rollback |
+| --- | --- | --- | --- | --- |
+| `main` | success (46433967437) | **100/100** (46433967412) | PASSED: 182 requests, 100%, P99 303 ms, blue 77 / green 105 | PASSED: 37 requests, 100%, P99 609 ms |
+| `feat/v2-fixed` | success (46434043117) | **100/100** (46434043022) | PASSED: 175 requests, 100%, P99 285 ms, blue 60 / green 115 | PASSED: 40 requests, 100%, P99 577 ms |
+
+PR [VAD37/pragmati-talentflow-lab#1](https://github.com/VAD37/pragmati-talentflow-lab/pull/1) (the original `release/v2`) stays blocked by CI.
+
+**Lesson:** when agents run on Windows and production runs on Linux, enforce line endings in the repo (`.gitattributes` plus a CI check) instead of relying on each editor. The scoreboard caught this only because it actually executes the script on Linux.
+
 ### Environment gotchas found
 - On Windows, use `127.0.0.1`, not `localhost`. The IPv6 fallback adds about 2 s per request, which failed the "slow provider" latency budget.
 - Set `PYTHONUTF8=1` for the eval and tests. Otherwise Vietnamese text crashes the eval's output, and `tests/test_app.py` reads files without an encoding.
