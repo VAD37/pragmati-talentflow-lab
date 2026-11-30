@@ -17,11 +17,8 @@ from .approvals import router as approvals_router
 from .validation import ValidationError, validate_requisition
 
 app = FastAPI(title="Pragmati TalentFlow ATS")
-<<<<<<< HEAD
 app.include_router(approvals_router)
-=======
 log = logging.getLogger("talentflow.api")
->>>>>>> main
 
 
 class Candidate(BaseModel):
