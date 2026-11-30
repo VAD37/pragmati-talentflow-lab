@@ -215,10 +215,22 @@ def cmd_up(_):
         spawn("wall", [py, "-m", "uvicorn", "wall:app", "--port", "8090", "--log-level", "warning"], svc, {})
         wait_for_db()
     cmd_migrate(argparse.Namespace(ref="HEAD", action="apply"))
-    if not state().get("blue"):
+    # bring back the slots recorded as running (slots don't restart on their own, e.g. after a codespace restart)
+    for color in SLOT_PORTS:
+        info = state().get(color)
+        if not info:
+            continue
+        if rt == "docker":
+            compose("up", "-d", "--no-deps", f"app-{color}")
+        elif not alive(f"app-{color}"):
+            os.environ["LAB_CHAOS_BREAK_RATE"] = info.get("chaos", "0")
+            cmd_slot(argparse.Namespace(action="start", color=color, ref="." if info["build"] == "worktree" else info["build"]))
+            os.environ.pop("LAB_CHAOS_BREAK_RATE")
+    if not any(state().get(c) for c in SLOT_PORTS):
         cmd_slot(argparse.Namespace(action="start", color="blue", ref="HEAD"))
     if rt == "native":
-        spawn("traffic", [sys.executable, "traffic.py"], ROOT / "services", {"ROUTER_URL": "http://localhost:8080"})
+        spawn("traffic", [sys.executable, "traffic.py"], ROOT / "services",
+              {"ROUTER_URL": "http://localhost:8080", "TRAFFIC_RPS": setting("TRAFFIC_RPS", "2.5")})
     print("\nTalentFlow is live.\n  recruiter app  http://localhost:8080\n  status wall    http://localhost:8090\n  mock LLM       http://localhost:9000/admin/stats")
 
 

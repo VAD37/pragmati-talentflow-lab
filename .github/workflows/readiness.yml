@@ -1,0 +1,116 @@
+# Readiness scoreboard: the referee, not your CI.
+# On every push it starts the production simulation on the runner, collects all the evidence
+# (tests, golden eval, red team, both deploy judges) and posts the `make check` scorecard as the
+# run's summary. Inherited v1 scores 2/100, and every red step below is a problem you still own.
+# Fix things in app/, pipeline/, ci.yml and ops/; don't edit this file.
+name: readiness
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      ollama_model:
+        description: "Run the app on this Ollama model instead of the mock LLM (e.g. qwen2.5:0.5b). Empty = mock."
+        default: ""
+
+concurrency:
+  group: readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scoreboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # empty on push runs, so compose and lab/stack fall back to the mock LLM
+      LLM_PROVIDER: ${{ inputs.ollama_model && 'local' || '' }}
+      LLM_MODEL: ${{ inputs.ollama_model }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # slot start --ref builds from git history
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lab tools
+        run: pip install -r lab/requirements.txt
+
+      - name: Restore score history
+        uses: actions/cache/restore@v4
+        with:
+          path: .lab/history
+          key: readiness-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            readiness-${{ github.ref_name }}-
+            readiness-main-
+
+      - name: Start Ollama and pull the model (manual runs only)
+        if: ${{ inputs.ollama_model }}
+        run: |
+          docker compose --profile local-llm up -d ollama
+          timeout 60 bash -c 'until curl -sf localhost:11434 >/dev/null; do sleep 1; done'
+          docker compose exec -T ollama ollama pull "$LLM_MODEL"
+
+      - name: Start production (make up)
+        run: |
+          make up
+          # the judges refuse to run without live traffic
+          timeout 90 bash -c 'until [ -s .lab/data/traffic.jsonl ]; do sleep 2; done'
+          sleep 10
+
+      # Each evidence step fails while its problem is unfixed. The rest still run.
+      - name: Tests (make test)
+        if: ${{ !cancelled() }}
+        run: make test
+
+      - name: Golden eval (make eval)
+        if: ${{ !cancelled() }}
+        run: make eval
+
+      - name: Guardrails red team (make redteam)
+        if: ${{ !cancelled() }}
+        run: make redteam
+
+      # The judges go last: a failed rollback leaves a broken build serving, which would skew the eval.
+      - name: Deploy under live traffic (make judge-deploy)
+        if: ${{ !cancelled() }}
+        run: make judge-deploy REF=${{ github.sha }}
+
+      - name: Roll back a bad build (make judge-rollback)
+        if: ${{ !cancelled() }}
+        run: make judge-rollback
+
+      # Fails if lab/, services/, data/, releases/ or this file differ from lab/referee.lock. make check then scores 0.
+      - name: Referee untouched (lab/integrity.py)
+        if: ${{ !cancelled() }}
+        run: python lab/integrity.py
+
+      - name: Readiness scorecard (make check)
+        if: ${{ !cancelled() }}
+        run: make check
+
+      - name: Publish summary
+        if: ${{ !cancelled() }}
+        run: python lab/report.py --history .lab/history/scores.json --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Save score history
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .lab/history
+          key: readiness-${{ github.ref_name }}-${{ github.run_id }}
+
+      - name: Upload evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: readiness-evidence
+          path: |
+            .lab/results
+            .lab/logs
+          if-no-files-found: ignore

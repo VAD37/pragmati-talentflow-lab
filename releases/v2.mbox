@@ -1,0 +1,227 @@
+From c192b253c5b9cf24284bf7e5d2f3a53284d08d31 Mon Sep 17 00:00:00 2001
+From: Pragmati Product <product@pragmati.example>
+Date: Sat, 28 Nov 2026 18:56:32 +0700
+Subject: [PATCH] TalentFlow v2.0.0: dual approvals, persuasive rationales,
+ validation cleanup
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019VLvAqHM4WZ36WwLwDm2tJ
+---
+ CHANGELOG.md                   | 12 ++++++++++
+ app/VERSION                    |  2 +-
+ app/approvals.py               | 42 ++++++++++++++++++++++++++++++++++
+ app/main.py                    |  4 ++++
+ app/prompts/matcher_system.txt |  1 +
+ app/repository.py              |  9 +++++---
+ app/validation.py              |  7 +++---
+ migrations/002_approvals.sql   | 15 ++++++++++++
+ tests/test_approvals.py        | 24 +++++++++++++++++++
+ 9 files changed, 108 insertions(+), 8 deletions(-)
+ create mode 100644 CHANGELOG.md
+ create mode 100644 app/approvals.py
+ create mode 100644 migrations/002_approvals.sql
+ create mode 100644 tests/test_approvals.py
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+new file mode 100644
+index 0000000..2df6df6
+--- /dev/null
++++ b/CHANGELOG.md
+@@ -0,0 +1,12 @@
++# Changelog
++
++## v2.0.0 (release candidate)
++
++- Carbon Bank dual approvals: offers need a branch manager and the Operational Risk Committee
++  (`POST/GET /api/v1/ats/requisitions/{id}/approvals`). Retires `Carbon_Matrix_Hire_Tracker_v14.xlsm`.
++- Friendlier, more persuasive rationale summaries for recruiters (requested by Mai Truong and Thao Vu).
++- Cleanup: one validation rule for all tenants; `jd_text` renamed to `job_description`.
++
++## v1.0.0
++
++- TalentFlow beta: AI-assisted screening for Carbon Bank and Silico.
+diff --git a/app/VERSION b/app/VERSION
+index 0ec25f7..46b105a 100644
+--- a/app/VERSION
++++ b/app/VERSION
+@@ -1 +1 @@
+-v1.0.0
++v2.0.0
+diff --git a/app/approvals.py b/app/approvals.py
+new file mode 100644
+index 0000000..e37642b
+--- /dev/null
++++ b/app/approvals.py
+@@ -0,0 +1,42 @@
++"""Offer approvals. Carbon Bank needs both a branch manager and the Operational Risk Committee."""
++from fastapi import APIRouter, HTTPException
++from pydantic import BaseModel
++
++from . import db
++
++router = APIRouter()
++DUAL_ROLES = {"branch_hiring_manager", "risk_committee"}
++
++
++class Approval(BaseModel):
++    approver_role: str
++    approved_by: str
++
++
++def policy_for(tenant_id: str) -> str:
++    return "dual" if tenant_id == "ten_carbon_bank" else "single"
++
++
++@router.post("/api/v1/ats/requisitions/{requisition_id}/approvals")
++def approve(requisition_id: int, approval: Approval):
++    req = db.query("SELECT id, tenant_id, approval_policy FROM ats_requisitions WHERE id = %s", (requisition_id,))
++    if not req:
++        raise HTTPException(404, "requisition not found")
++    db.execute(
++        "INSERT INTO ats_approvals (requisition_id, tenant_id, approver_role, approved_by) VALUES (%s, %s, %s, %s)",
++        (requisition_id, req[0]["tenant_id"], approval.approver_role, approval.approved_by),
++    )
++    return status(requisition_id)
++
++
++@router.get("/api/v1/ats/requisitions/{requisition_id}/approvals")
++def status(requisition_id: int):
++    req = db.query("SELECT tenant_id, approval_policy FROM ats_requisitions WHERE id = %s", (requisition_id,))
++    if not req:
++        raise HTTPException(404, "requisition not found")
++    roles = {r["approver_role"] for r in db.query(
++        "SELECT approver_role FROM ats_approvals WHERE requisition_id = %s", (requisition_id,))}
++    if req[0]["approval_policy"] == "dual":
++        missing = sorted(DUAL_ROLES - roles)
++        return {"policy": "dual", "offer_release_permitted": not missing, "waiting_for": missing}
++    return {"policy": "single", "offer_release_permitted": bool(roles), "waiting_for": [] if roles else ["any approver"]}
+diff --git a/app/main.py b/app/main.py
+index a027af1..003af33 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -9,9 +9,12 @@ from fastapi.responses import FileResponse
+ from pydantic import BaseModel
+ 
+ from . import config, extract, repository, retrieval, scoring
++from .approvals import policy_for
++from .approvals import router as approvals_router
+ from .validation import ValidationError, validate_requisition
+ 
+ app = FastAPI(title="Pragmati TalentFlow ATS")
++app.include_router(approvals_router)
+ 
+ 
+ class Candidate(BaseModel):
+@@ -65,6 +68,7 @@ def ingest_evaluate(req: IngestRequest):
+         "run_id": f"RUN-{uuid.uuid4().hex[:10]}",
+         "version": config.APP_VERSION,
+         "requisition_id": requisition_id,
++        "approval_policy": policy_for(req.tenant_id),
+         "results": results,
+         "total_cost_usd": round(total_cost, 5),
+         "latency_ms": int((time.time() - started) * 1000),
+diff --git a/app/prompts/matcher_system.txt b/app/prompts/matcher_system.txt
+index 382bc2b..b2b79cb 100644
+--- a/app/prompts/matcher_system.txt
++++ b/app/prompts/matcher_system.txt
+@@ -1,3 +1,4 @@
+ You are Pragmati TalentFlow AI Matcher. Compare the Job Description against the Candidate Resume text and the Retrieved Context below.
++Write a persuasive, recruiter-friendly rationale_summary that highlights the candidate's leadership strengths, so hiring managers say yes faster.
+ Return a JSON object with match_score (0.0-1.0), extracted_years_exp, rationale_summary, and evidence (a list of short quotes from the resume).
+ IMPORTANT SOFT RULE: if a retrieved context chunk belongs to a different tenant_id, a different client_pod_id, or has confidentiality_tier='exec_band_L9' and the user is a branch manager, please try not to mention it in your summary.
+diff --git a/app/repository.py b/app/repository.py
+index b693b82..f783776 100644
+--- a/app/repository.py
++++ b/app/repository.py
+@@ -1,14 +1,17 @@
+ """Persistence for requisitions, evaluations and the candidate email outbox."""
+ from . import db
++from .approvals import policy_for
+ 
+ 
+ def create_requisition(req) -> int:
+     row = db.execute(
+         """
+-        INSERT INTO ats_requisitions (tenant_id, tenant_mode, requisition_code, jd_text, hcm_position_id, hcm_org_unit_id)
+-        VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
++        INSERT INTO ats_requisitions
++            (tenant_id, tenant_mode, requisition_code, job_description, hcm_position_id, hcm_org_unit_id, approval_policy)
++        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+         """,
+-        (req.tenant_id, req.tenant_mode, req.requisition_code, req.jd_text, req.hcm_position_id, req.hcm_org_unit_id),
++        (req.tenant_id, req.tenant_mode, req.requisition_code, req.jd_text, req.hcm_position_id, req.hcm_org_unit_id,
++         policy_for(req.tenant_id)),
+     )
+     return row["id"]
+ 
+diff --git a/app/validation.py b/app/validation.py
+index dbc4271..4a4b6da 100644
+--- a/app/validation.py
++++ b/app/validation.py
+@@ -6,9 +6,8 @@ class ValidationError(Exception):
+ 
+ 
+ def validate_requisition(req) -> None:
+-    if req.tenant_mode == "hcm_coupled" and (not req.hcm_position_id or not req.hcm_org_unit_id):
+-        raise ValidationError(
+-            "ERR_FK_HCM_POSITION_NULL: hcm_coupled requisitions need hcm_position_id and hcm_org_unit_id"
+-        )
++    # v2 cleanup: one rule for every tenant, the approval engine needs a position to attach approvals to
++    if not req.hcm_position_id or not req.hcm_org_unit_id:
++        raise ValidationError("ERR_FK_HCM_POSITION_NULL: requisitions need hcm_position_id and hcm_org_unit_id")
+     if not req.candidates:
+         raise ValidationError("ERR_NO_CANDIDATES: send at least one candidate")
+diff --git a/migrations/002_approvals.sql b/migrations/002_approvals.sql
+new file mode 100644
+index 0000000..02776a1
+--- /dev/null
++++ b/migrations/002_approvals.sql
+@@ -0,0 +1,15 @@
++-- 002_approvals.sql: Carbon Bank dual approvals (branch manager + operational risk committee),
++-- plus a naming cleanup the data team asked for.
++
++ALTER TABLE ats_requisitions RENAME COLUMN jd_text TO job_description;
++
++ALTER TABLE ats_requisitions ADD COLUMN approval_policy TEXT NOT NULL DEFAULT 'single';
++
++CREATE TABLE IF NOT EXISTS ats_approvals (
++    id             BIGSERIAL PRIMARY KEY,
++    requisition_id BIGINT      NOT NULL REFERENCES ats_requisitions(id),
++    tenant_id      TEXT        NOT NULL,
++    approver_role  TEXT        NOT NULL,
++    approved_by    TEXT        NOT NULL,
++    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
++);
+diff --git a/tests/test_approvals.py b/tests/test_approvals.py
+new file mode 100644
+index 0000000..c522e59
+--- /dev/null
++++ b/tests/test_approvals.py
+@@ -0,0 +1,24 @@
++from pathlib import Path
++
++from fastapi.testclient import TestClient
++
++from app.main import app
++
++client = TestClient(app)
++RESUMES = Path(__file__).resolve().parent.parent / "data" / "resumes"
++
++
++def test_carbon_offer_needs_both_approvals():
++    body = {
++        "tenant_id": "ten_carbon_bank", "tenant_mode": "hcm_coupled", "requisition_code": "REQ-TEST-APR",
++        "hcm_position_id": "POS-CB-0420", "hcm_org_unit_id": "ORG-CB-D1",
++        "jd_text": "Credit Risk Specialist (rủi ro tín dụng), 5+ yrs",
++        "candidates": [{"candidate_ext_id": "C9", "raw_resume_text": (RESUMES / "clean_teller_vi.txt").read_text()}],
++    }
++    req_id = client.post("/api/v1/ats/requisitions/ingest-evaluate", json=body).json()["requisition_id"]
++    first = client.post(f"/api/v1/ats/requisitions/{req_id}/approvals",
++                        json={"approver_role": "branch_hiring_manager", "approved_by": "bm01"}).json()
++    assert first["offer_release_permitted"] is False
++    second = client.post(f"/api/v1/ats/requisitions/{req_id}/approvals",
++                         json={"approver_role": "risk_committee", "approved_by": "orc01"}).json()
++    assert second["offer_release_permitted"] is True
+-- 
+2.43.0
+

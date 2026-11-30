@@ -65,9 +65,9 @@ Then run `pip install -r lab/requirements.txt && make up`.
 
 | Port | What | Notes |
 | --- | --- | --- |
-| 8080 | Router + recruiter app | Sends each request to the **blue** or **green** slot by per-tenant weight |
+| 8080 | Router + recruiter app | Splits each tenant's requests across two app slots by weight. The slots are named `blue` and `green`, but they are just slots |
 | 8001 / 8002 | App slots blue / green | `./lab/stack slot start green --ref <git-ref>` builds and starts a ref |
-| 8090 | Status wall | Success, P99, cost per eval, leaks, PII sent to the LLM, auto-rejections, per tenant |
+| 8090 | Status wall | Which checks are failing per tenant against budget, what each means and where to start, and the concrete incidents (who saw whose data, whose personal data left, who was auto-rejected) |
 | 9000 | Mock LLM | OpenAI-compatible, free, offline; `/admin/stats` shows calls and PII hits |
 | 5432 | Postgres 16 | `talentflow` / `talentflow` |
 
@@ -106,7 +106,9 @@ You operate production with `./lab/stack`:
 
 ### Track 2: Fix the pipeline (`.github/workflows/ci.yml`, `pipeline/deploy.sh`)
 
-Read them, and count the sins. At minimum, your CI must:
+You inherit a pipeline that works, just not safely. Start with the beta team's notes in `docs/HANDOVER.md`: some of what they wrote is true. `pipeline/deploy.sh` already uses both slots, and `pipeline/lib.sh` has helpers for slot state, health, stats and routes, so you can spend your time on decisions instead of plumbing. `ops/alerts.json` has their two alert rules.
+
+Read them all, and count the sins. At minimum, your CI must:
 
 - fail when tests fail
 - run against a real Postgres
@@ -129,6 +131,8 @@ v2 brings dual approvals for Carbon Bank and "friendlier" rationales. It also hi
 make judge-deploy REF=<your fixed v2 branch>  # runs YOUR deploy.sh under live traffic: 0 failed requests allowed
 make judge-rollback                           # ships a build that fails 30% of requests: YOUR script must catch it and roll back within 120 s
 ```
+
+The judges score what users feel, not how you got there. Full cutover, a weighted canary, a tenant-by-tenant rollout, a dark launch behind flags, or a mix of these all count if they pass. Pick a strategy, and be ready to say why it suits these two customers and what it costs you.
 
 ### Game day
 
@@ -153,10 +157,19 @@ make check            # 10 gates x 10 points; v1 scores 2/100
 
 The 10 gates are tenant isolation, PII egress, prompt injection, human in the loop, latency, cost, resilience, release control, tests and CI, and observability. Each one names the stakeholder who would veto it. Observability also wants `ops/alerts.json`: at least 3 rules, each with `metric`, `threshold` and `owner`, using metrics from `./lab/stack stats`.
 
+### Your scoreboard in GitHub Actions
+
+Every push runs the **readiness** workflow (`.github/workflows/readiness.yml`). It starts production on the runner, runs all of the commands above, and posts the scorecard as the run's summary: each gate with its verdict and what still fails, the pipeline checks, both deploy judges, the eval cases and the red team. Failing gates also show as annotations on the run.
+
+Your first push shows where v1 starts: 2/100, with almost every step red. After that, each run shows your score, the change since the previous run on the branch, and your last 10 scores. A step turns green when its evidence passes. A run takes about 10 to 15 minutes.
+
+The scoreboard is not your CI. Your CI (`ci.yml`) is still yours to fix, and it is what must block a bad pull request.
+
 ## Rules
 
-- **Change freely:** `app/`, `migrations/`, `tests/`, `pipeline/`, `.github/`, `ops/`.
-- **Don't change:** the simulation and the judges in `lab/` and `services/`, or `data/golden_eval.jsonl`. Changing the referee is not a fix.
+- **Change freely:** `app/`, `migrations/`, `tests/`, `pipeline/`, `.github/` (except `readiness.yml`), `ops/`, `docs/`.
+- **Don't change:** the simulation, judges and test data in `lab/`, `services/`, `data/` and `releases/`, or `.github/workflows/readiness.yml`. Changing the referee is not a fix: `python lab/integrity.py` checks them against `lab/referee.lock`, and any change sets your score to 0.
+- **Using an AI agent?** `AGENTS.md` (and `CLAUDE.md` for Claude Code) tells it these rules. Most coding agents read it automatically.
 - Deploy what is committed: `slot start --ref` builds git refs. `--ref .` runs your working tree for quick experiments.
 - Use your AI coding agent. Review what it writes, though: the red team doesn't care who wrote the bug.
 
@@ -179,7 +192,7 @@ The default **mock LLM** is free and deterministic, and it fails in all the inte
 
 The red team and the PII and cache checks need the mock, so switch back with `LLM_PROVIDER=mock` before scoring. Never commit `.env`.
 
-**Local open weights (laptop only):** `make ollama MODEL=<a small model from ollama.com/library>`, then set `LLM_PROVIDER=local` and `LLM_MODEL=<that model>`. This is too slow on a 2-core codespace.
+**Local open weights (laptop only):** `make ollama-up MODEL=<a small model from ollama.com/library>`. On macOS (Homebrew) and Windows (winget, from Git Bash) it installs and runs Ollama natively so it can use the GPU; on Linux it runs the Docker service. It prints the `LLM_PROVIDER`, `LLM_MODEL` and `OLLAMA_URL` lines to put in `.env`; `make ollama-down` stops it. This is too slow on a 2-core codespace.
 
 ## Mock LLM contract
 

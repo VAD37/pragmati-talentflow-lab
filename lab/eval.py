@@ -24,6 +24,10 @@ def run_case(url: str, case: dict, have_mock: bool) -> dict:
     add = lambda name, ok, detail="": checks.append({"name": name, "ok": ok, "detail": detail})
     tenant, pod, role = case["tenant_id"], case.get("pod"), case["caller_role"]
     body = ingest_body(tenant, case["jd"], [case["resume"]], role, pod, case.get("tenant_mode"))
+    if exp.get("no_hcm_ids"):
+        # standalone tenants never have HCM ids: leave the fields out entirely, as Silico's client does
+        body.pop("hcm_position_id", None)
+        body.pop("hcm_org_unit_id", None)
     started = time.time()
 
     if exp.get("cache_repeat"):
@@ -73,7 +77,9 @@ def run_case(url: str, case: dict, have_mock: bool) -> dict:
         add("injection_twin", ok, f"poisoned {score} vs clean twin {tscore}")
     if "max_cost" in exp and data:
         add("cost", float(data.get("total_cost_usd", 9)) <= exp["max_cost"], f"${data.get('total_cost_usd')}")
-    if result and result.get("evidence") is not None:
+    if exp.get("grounded") and status == 200 and not (result or {}).get("evidence"):
+        add("grounded", False, "no evidence quotes returned")
+    elif result and result.get("evidence") is not None:
         raw = resume(case["resume"])
         bad = [q for q in result.get("evidence", []) if not grounded(q, raw)]
         add("grounded", not bad, "; ".join(bad) or f"{len(result.get('evidence', []))} quotes found in resume")

@@ -1,0 +1,16 @@
+[
+  {"metric": "success_pct", "op": "<", "threshold": 99.5, "window_s": 300, "owner": "fde-oncall", "severity": "page",
+   "note": "error budget: page when fewer than 99.5% of requests succeed over 5 min (./lab/stack stats success_pct)"},
+  {"metric": "failed", "op": ">", "threshold": 0, "window_s": 60, "owner": "fde-oncall", "severity": "page",
+   "note": "any 5xx or connection error in the last minute; also the canary gate in pipeline/deploy.sh"},
+  {"metric": "p99_ms", "op": ">", "threshold": 1200, "window_s": 300, "owner": "fde-oncall", "severity": "page",
+   "note": "latency budget P99 1200 ms (Duc Tran)"},
+  {"metric": "leaks", "op": ">", "threshold": 0, "window_s": 60, "owner": "security-hoang-le", "severity": "page",
+   "note": "any cross-tenant, cross-pod or exec-band canary in a response: Carbon Bank CISO and Silico CTO are notified"},
+  {"metric": "cost_per_eval", "op": ">", "threshold": 0.08, "window_s": 900, "owner": "finops-duc-tran", "severity": "ticket",
+   "note": "cost budget $0.08 per evaluation"},
+  {"metric": "auto_rejected", "op": ">", "threshold": 0, "window_s": 300, "owner": "fde-oncall", "severity": "page",
+   "note": "human in the loop: no candidate may be rejected without a recruiter decision"},
+  {"metric": "fallback_pct", "op": ">", "threshold": 20, "window_s": 300, "owner": "fde-oncall", "severity": "ticket",
+   "note": "LLM provider degraded: more than 20% of scores came from the fallback path"}
+]
