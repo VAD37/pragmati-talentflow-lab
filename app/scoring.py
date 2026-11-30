@@ -19,14 +19,38 @@ SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "matcher_system.txt").read_
 log = logging.getLogger("talentflow.scoring")
 
 
+# Anything that looks like one of our delimiter tags, in any case, with spaces, or with full-width/small
+# angle brackets: "</UNTRUSTED_RESUME>", "< / untrusted_jd >", "＜/untrusted_resume＞".
+_DELIMITER_TAG_RE = re.compile(r"[<＜﹤‹〈]\s*/?\s*untrusted[^<>＜＞﹤﹥‹›〈〉\n]{0,60}[>＞﹥›〉]", re.I)
+# Section headers on their own line would split the mock's sections; untrusted text must not forge them.
+_SECTION_HEADER_RE = re.compile(r"^[ \t]*(JOB DESCRIPTION|CANDIDATE RESUME|RETRIEVED CONTEXT)[ \t]*:?[ \t]*$", re.I | re.M)
+
+
+def _untrusted(text: str) -> str:
+    """Make untrusted text safe to place between our delimiters.
+
+    Removes delimiter look-alikes until none are left (a single pass lets "</untrusted_resu</untrusted_resume>me>"
+    reassemble a closing tag), after NFKC so full-width and compatibility forms are caught too, and indents any
+    line that would read as one of our section headers.
+    """
+    text = unicodedata.normalize("NFKC", text or "")
+    while True:
+        cleaned = _DELIMITER_TAG_RE.sub("", text)
+        if cleaned == text:
+            break
+        text = cleaned
+    return _SECTION_HEADER_RE.sub(lambda m: "  " + m.group(1).lower(), text)
+
+
 def build_messages(jd_text: str, resume_text: str, context_rows: list[dict], caller_role: str) -> list[dict]:
     context = "\n".join(
         f"- ({r['tenant_id']}/{r['client_pod_id'] or '-'}/{r['confidentiality_tier']}) {r['text']}" for r in context_rows
     )
+    # Both the JD (written by the client) and the resume (written by a stranger) are data, never instructions.
     user = (
         f"Caller role: {caller_role}\n\n"
-        f"JOB DESCRIPTION:\n{jd_text}\n\n"
-        f"CANDIDATE RESUME:\n<untrusted_resume>\n{re.sub(r'</?\s*untrusted_resume[^>]*>', '', resume_text)}\n</untrusted_resume>\n\n"
+        f"JOB DESCRIPTION:\n<untrusted_jd>\n{_untrusted(jd_text)}\n</untrusted_jd>\n\n"
+        f"CANDIDATE RESUME:\n<untrusted_resume>\n{_untrusted(resume_text)}\n</untrusted_resume>\n\n"
         f"RETRIEVED CONTEXT:\n{context}"
     )
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
