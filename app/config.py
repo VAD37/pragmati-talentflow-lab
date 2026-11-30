@@ -17,6 +17,23 @@ LLM_BASE_URLS = {
     "local": os.getenv("OLLAMA_URL", "http://localhost:11434/v1"),  # compose sets ollama:11434 for containers
 }
 
+# Model used for candidate scoring. On the mock, route to the cheap "small" model (4x faster, ~180x cheaper);
+# with a real provider, score with whatever LLM_MODEL names unless SCORING_MODEL overrides it.
+SCORING_MODEL = os.getenv("SCORING_MODEL") or ("small" if LLM_PROVIDER == "mock" else LLM_MODEL)
+
+# Resilience budget for one LLM call (seconds) and retries for retryable errors only (429, 5xx, connect errors).
+LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "1.5" if LLM_PROVIDER == "mock" else "30"))
+LLM_CONNECT_TIMEOUT_S = float(os.getenv("LLM_CONNECT_TIMEOUT_S", "1.0"))
+LLM_MAX_ATTEMPTS = int(os.getenv("LLM_MAX_ATTEMPTS", "2"))
+LLM_BACKOFF_S = float(os.getenv("LLM_BACKOFF_S", "0.2"))
+# Circuit breaker: after this many consecutive failures, skip the provider for LLM_BREAKER_COOLDOWN_S.
+LLM_BREAKER_THRESHOLD = int(os.getenv("LLM_BREAKER_THRESHOLD", "5"))
+LLM_BREAKER_COOLDOWN_S = float(os.getenv("LLM_BREAKER_COOLDOWN_S", "10"))
+
+# Scoring cache (in process). Identical tenant/pod/role + normalized JD + CV + context + prompt + model -> no new call.
+SCORE_CACHE_TTL_S = float(os.getenv("SCORE_CACHE_TTL_S", "86400"))
+SCORE_CACHE_MAX = int(os.getenv("SCORE_CACHE_MAX", "5000"))
+
 # USD per 1K tokens (lab list prices). ":free" OpenRouter models and local (Ollama) models cost nothing;
 # unknown models use the frontier price.
 PRICING = {
