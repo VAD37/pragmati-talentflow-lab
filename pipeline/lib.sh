@@ -1,10 +1,13 @@
 # pipeline/lib.sh: helpers around ./lab/stack. Source it from deploy.sh:
 #   . "$(dirname "$0")/lib.sh"
 
-# a python that actually runs (on Windows "python3" can be a store stub)
-if [ -z "${PY:-}" ]; then
-  for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1; then PY=$c; break; fi
+# a python that can run ./lab/stack (needs httpx and psycopg). On Windows, "bash" may be WSL or Git Bash and
+# "python3" may be a store stub, so also try the repo's venv and, in a git worktree, the main checkout's venv.
+_py_ok() { command -v "$1" >/dev/null 2>&1 && "$1" -c 'import httpx, psycopg' >/dev/null 2>&1; }
+if [ -z "${PY:-}" ] || ! _py_ok "$PY"; then
+  _main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo .git)")
+  for c in python3 python .venv/bin/python .venv/Scripts/python.exe "$_main/.venv/bin/python" "$_main/.venv/Scripts/python.exe"; do
+    if _py_ok "$c"; then PY=$c; break; fi
   done
 fi
 PY=${PY:-python3}

@@ -65,6 +65,20 @@ jobs:
           echo "LAB_DATA_DIR=$GITHUB_WORKSPACE/.lab/data" >> "$GITHUB_ENV"
           echo "SAMPLES_DIR=$GITHUB_WORKSPACE/data/resumes" >> "$GITHUB_ENV"
 
+      - name: Migration lint (expand-only after 001)
+        run: |
+          # destructive or blocking changes break the version still serving during a rollout and make rollback impossible
+          bad=0
+          for f in $(ls migrations/*.sql | grep -v '/001_'); do
+            if grep -inE 'RENAME|DROP[[:space:]]+(COLUMN|TABLE)|ALTER[[:space:]]+COLUMN[^;]*TYPE' "$f"; then
+              echo "::error file=$f::destructive change (rename/drop/type change): use expand/contract"; bad=1
+            fi
+            if grep -inE 'NOT[[:space:]]+NULL' "$f" | grep -viE 'DEFAULT|CREATE[[:space:]]+TABLE'; then
+              echo "::error file=$f::NOT NULL without DEFAULT breaks writers on the old version"; bad=1
+            fi
+          done
+          exit $bad
+
       - name: Apply migrations to the real Postgres
         run: |
           for f in migrations/*.sql; do
@@ -94,12 +108,17 @@ jobs:
       - name: Compatibility smoke on this build
         run: python lab/compat.py --url http://localhost:8001
 
-      - name: N-1 check (base branch code on this PR's schema)
-        if: github.event_name == 'pull_request'
+      - name: N-1 check (previous version's code on this change's schema)
         env:
           BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          git worktree add --detach "$RUNNER_TEMP/base" "origin/$BASE_REF"
+          # during a rollout the old version runs on the new schema, and after a rollback it must keep doing so
+          if [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"
+          elif [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then base="$BEFORE_SHA"
+          else base="HEAD~1"; fi
+          echo "N-1 base: $base"
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
           (cd "$RUNNER_TEMP/base" && APP_VERSION=n-1 nohup python -m uvicorn app.main:app --port 8002 --log-level warning \
             > "$GITHUB_WORKSPACE/.lab/logs/app-base.log" 2>&1 &)
           timeout 60 bash -c 'until curl -sf http://localhost:8002/healthz >/dev/null; do sleep 1; done'
