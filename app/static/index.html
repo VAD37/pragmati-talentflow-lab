@@ -126,7 +126,7 @@ const TENANT={ten_carbon_bank:{name:'Carbon Bank',mode:'hcm_coupled',hcm:{positi
  ten_silico_vn:{name:'Silico',mode:'standalone',hcm:null,
   jobs:['Go + PostgreSQL Backend Engineer, 4+ yrs','QA Automation Lead (Playwright, Python, CI/CD)','Senior Fullstack React + Rust Engineer, 6+ yrs',
         'Principal Golang Distributed Systems Architect, Kafka, PostgreSQL, 8+ yrs','Principal Kubernetes Platform Engineer, 7+ yrs']}};
-const DECISION={shortlist:'Shortlist',review:'Needs review',auto_rejected:'Auto-rejected'};
+const DECISION={shortlist:'Shortlist',review:'Needs review',manual_triage:'Low match: recruiter triage',manual_review:'Manual review (no AI score)',auto_rejected:'Auto-rejected'};
 let samples=[],seq=0;
 const persona=()=>PERSONAS[$('persona').value];
 const nameOf=t=>(String(t).split('\n')[0]||'').split('|')[0].replace(/^\s*(Họ tên|Name)\s*:\s*/i,'').trim().slice(0,60);

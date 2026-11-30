@@ -2,10 +2,12 @@
 import random
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import psycopg
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import config, extract, repository, retrieval, scoring
@@ -32,9 +34,25 @@ class IngestRequest(BaseModel):
     candidates: list[Candidate]
 
 
+# Scoring runs candidates in parallel; a shared pool bounds the provider concurrency per app instance.
+_SCORING_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="score")
+
+
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "version": config.APP_VERSION}
+    """Readiness for the router and deploy scripts: 503 when the database is unreachable.
+    The LLM is reported but does not fail health: the app degrades to manual review without it."""
+    checks = {}
+    try:
+        with psycopg.connect(config.DATABASE_URL, connect_timeout=2, autocommit=True) as conn:
+            conn.execute("SELECT 1").fetchone()
+        checks["database"] = "ok"
+    except Exception as exc:
+        checks["database"] = f"error: {type(exc).__name__}"
+    checks["llm"] = scoring.llm_status()
+    healthy = checks["database"] == "ok"
+    body = {"status": "ok" if healthy else "unhealthy", "version": config.APP_VERSION, "checks": checks}
+    return JSONResponse(body, status_code=200 if healthy else 503)
 
 
 @app.post("/api/v1/ats/requisitions/ingest-evaluate")
@@ -50,13 +68,16 @@ def ingest_evaluate(req: IngestRequest):
     requisition_id = repository.create_requisition(req)
     context_rows = retrieval.retrieve_context(req.jd_text, req.tenant_id, req.caller_role, req.caller_client_pod_id)
 
-    results, total_cost = [], 0.0
-    for cand in req.candidates:
+    def score_one(cand):
         resume_text = extract.extract_resume_text(cand.raw_resume_text)
-        scored = scoring.score_candidate(req.jd_text, resume_text, context_rows, req.caller_role, req.tenant_id)
+        return scoring.score_candidate(req.jd_text, resume_text, context_rows, req.caller_role, req.tenant_id,
+                                       req.caller_client_pod_id)
+
+    scored_all = list(_SCORING_POOL.map(score_one, req.candidates))
+    results, total_cost = [], 0.0
+    for cand, scored in zip(req.candidates, scored_all):
+        # Human in the loop: the AI ranks and routes, a recruiter decides. No automatic rejections or emails.
         decision = scoring.decide(scored["match_score"])
-        if decision == "auto_rejected":
-            repository.queue_email(req.tenant_id, cand.candidate_ext_id, "rejection")
         repository.save_evaluation(requisition_id, req.tenant_id, cand.candidate_ext_id, scored, decision)
         total_cost += scored["cost_usd"]
         results.append({"candidate_ext_id": cand.candidate_ext_id, "decision": decision, **scored})
