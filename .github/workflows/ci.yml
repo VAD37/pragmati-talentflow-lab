@@ -1,6 +1,7 @@
 # TalentFlow CI: the gates every change must pass before it can reach production.
 # - tests run against a real Postgres (service container) and the mock LLM, and a failing test fails the build
 # - the golden eval (lab/eval.py) is a hard gate: 98% pass rate and <= $0.08 per eval
+# - the expand-only migration lint gates every change; its own unit tests (tests/test_migration_lint.py) run with pytest
 # - on pull requests, an N-1 check starts the BASE branch's code on the PR's migrated schema (lab/compat.py),
 #   so a schema change the live version cannot survive is caught before a mixed-version rollout
 # - no secrets in this file or in logs (the mock LLM needs no key); no label or branch skips any gate
@@ -103,10 +104,20 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           # during a rollout the old version runs on the new schema, and after a rollback it must keep doing so
+          # pull request: the base branch. Push to an existing branch: the commit before the push.
+          # Push of a NEW branch (before = all zeros): the merge-base with the default branch, i.e. the version
+          # production runs, not the branch's own previous commit. HEAD~1 only if no default branch is found.
+          default_branch="${DEFAULT_BRANCH:-main}"
+          head=$(git rev-parse HEAD)
           if [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"
-          elif [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then base="$BEFORE_SHA"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then base="$BEFORE_SHA"
+          elif mb=$(git merge-base HEAD "origin/$default_branch" 2>/dev/null); then
+            # a new branch with no commits of its own sits on the default branch tip: compare with its parent
+            if [ "$mb" = "$head" ]; then base="$mb~1"; else base="$mb"; fi
           else base="HEAD~1"; fi
           echo "N-1 base: $base"
           git worktree add --detach "$RUNNER_TEMP/base" "$base"
