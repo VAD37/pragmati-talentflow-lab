@@ -8,8 +8,8 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL", "postgresql://talentflow:talentflow@localhost:5432/talentflow")
 
 # LLM provider: "mock" (default, free, offline), "openrouter" (real models), "local" (Ollama)
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "mock")
-LLM_MODEL = os.getenv("LLM_MODEL", "frontier-unrouted")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER") or "mock"  # empty string (unset in CI env) means default
+LLM_MODEL = os.getenv("LLM_MODEL") or "frontier-unrouted"
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 LLM_BASE_URLS = {
     "mock": os.getenv("MOCK_LLM_URL", "http://localhost:9000/v1"),
