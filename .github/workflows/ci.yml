@@ -67,18 +67,8 @@ jobs:
           echo "SAMPLES_DIR=$GITHUB_WORKSPACE/data/resumes" >> "$GITHUB_ENV"
 
       - name: Migration lint (expand-only after 001)
-        run: |
-          # destructive or blocking changes break the version still serving during a rollout and make rollback impossible
-          bad=0
-          for f in $(ls migrations/*.sql | grep -v '/001_'); do
-            if grep -inE 'RENAME|DROP[[:space:]]+(COLUMN|TABLE)|ALTER[[:space:]]+COLUMN[^;]*TYPE' "$f"; then
-              echo "::error file=$f::destructive change (rename/drop/type change): use expand/contract"; bad=1
-            fi
-            if grep -inE 'NOT[[:space:]]+NULL' "$f" | grep -viE 'DEFAULT|CREATE[[:space:]]+TABLE'; then
-              echo "::error file=$f::NOT NULL without DEFAULT breaks writers on the old version"; bad=1
-            fi
-          done
-          exit $bad
+        # destructive or blocking changes break the version still serving during a rollout and make rollback impossible
+        run: python pipeline/migration_lint.py migrations
 
       - name: Apply migrations to the real Postgres
         run: |
