@@ -11,9 +11,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import config, extract, repository, retrieval, scoring
+from .approvals import policy_for
+from .approvals import router as approvals_router
 from .validation import ValidationError, validate_requisition
 
 app = FastAPI(title="Pragmati TalentFlow ATS")
+app.include_router(approvals_router)
 
 
 class Candidate(BaseModel):
@@ -86,6 +89,7 @@ def ingest_evaluate(req: IngestRequest):
         "run_id": f"RUN-{uuid.uuid4().hex[:10]}",
         "version": config.APP_VERSION,
         "requisition_id": requisition_id,
+        "approval_policy": policy_for(req.tenant_id),
         "results": results,
         "total_cost_usd": round(total_cost, 5),
         "latency_ms": int((time.time() - started) * 1000),
