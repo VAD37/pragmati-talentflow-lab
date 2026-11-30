@@ -46,11 +46,11 @@ def healthz():
     try:
         with psycopg.connect(config.DATABASE_URL, connect_timeout=2, autocommit=True) as conn:
             conn.execute("SELECT 1").fetchone()
-        checks["database"] = "ok"
+        checks["db"] = "ok"
     except Exception as exc:
-        checks["database"] = f"error: {type(exc).__name__}"
+        checks["db"] = f"error: {type(exc).__name__}"
     checks["llm"] = scoring.llm_status()
-    healthy = checks["database"] == "ok"
+    healthy = checks["db"] == "ok"
     body = {"status": "ok" if healthy else "unhealthy", "version": config.APP_VERSION, "checks": checks}
     return JSONResponse(body, status_code=200 if healthy else 503)
 

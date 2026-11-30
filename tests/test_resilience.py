@@ -148,4 +148,4 @@ def test_healthz_is_503_when_database_is_down(monkeypatch):
     from app.main import app
     monkeypatch.setattr(config, "DATABASE_URL", "postgresql://nobody:nothing@127.0.0.1:1/none")
     resp = TestClient(app).get("/healthz")
-    assert resp.status_code == 503 and resp.json()["checks"]["database"] != "ok"
+    assert resp.status_code == 503 and resp.json()["checks"]["db"] != "ok"
