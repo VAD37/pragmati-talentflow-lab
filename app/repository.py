@@ -7,11 +7,13 @@ def create_requisition(req) -> int:
     row = db.execute(
         """
         INSERT INTO ats_requisitions
-            (tenant_id, tenant_mode, requisition_code, job_description, hcm_position_id, hcm_org_unit_id, approval_policy)
-        VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+            (tenant_id, tenant_mode, requisition_code, jd_text, job_description, hcm_position_id, hcm_org_unit_id,
+             approval_policy)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """,
-        (req.tenant_id, req.tenant_mode, req.requisition_code, req.jd_text, req.hcm_position_id, req.hcm_org_unit_id,
-         policy_for(req.tenant_id)),
+        # Expand phase of the jd_text -> job_description rename: write both columns while v1 still runs.
+        (req.tenant_id, req.tenant_mode, req.requisition_code, req.jd_text, req.jd_text, req.hcm_position_id,
+         req.hcm_org_unit_id, policy_for(req.tenant_id)),
     )
     return row["id"]
 
